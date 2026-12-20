@@ -278,3 +278,13 @@ a.compact-row:hover { color: #305da6 }
   .workspace-skeleton .sidebar .brand { display: none }
   .workspace-skeleton .sidebar .skeleton-icon { width: 22px; height: 22px }
 }
+.version-editor {
+  margin: auto; padding: 1.5rem; border-radius: 18px; color: #18345e;
+  background: white; width: min(94vw, 44rem); max-height: 90dvh;
+  overflow: auto; overflow-wrap: anywhere;
+}
+.version-editor::backdrop { background: #132c5277 }
+.version-editor textarea { min-height: 90px }
+.import-review { display: grid; gap: 12px; text-align: left; margin-block: 16px }
+.import-review span { display:block; font-size: .9rem; overflow-wrap:anywhere }
+.import-review input { width:auto; height:auto }

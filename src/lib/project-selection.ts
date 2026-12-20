@@ -1,12 +1,14 @@
+import { evidenceFor } from "./evidence.ts";
 import type { Job, Repository } from "./store";
 
-import { completedText, matchesSkill, competencies } from "./skill-matcher.ts";
+import { matchesSkill, competencies } from "./skill-matcher.ts";
 
 type Candidate = {
   repo: Repository;
   bullets: string[];
   score: number;
   coverage: string[];
+  incremental?:string[];
 };
 
 const tradingSignals = [
@@ -31,36 +33,29 @@ function requirementHit(text: string, skill: string) {
   return new RegExp(`(^|[^a-zA-Z0-9])${escaped}([^a-zA-Z0-9]|$)`, "i").test(text);
 }
 
-const stackTerms = [
-  "TypeScript", "JavaScript", "Python", "Java", "C++", "C#", "Rust", "SQL",
-  "Next.js", "React", "FastAPI", "Node.js", "Express", "Django", "Flask", "Spring",
-  "PostgreSQL", "SQLite", "MongoDB", "Redis", "Prisma", "Supabase", "Docker",
-  "Kubernetes", "AWS", "Tailwind", "Leaflet", "Razorpay", "Swing", "JDBC",
-  "GraphQL", "REST APIs", "PyTorch", "TensorFlow", "Scikit-learn",
-];
-
-// Use only this project's evidence. A job requirement or profile skill alone
-// does not establish that the technology was used in this repository.
 function projectSkills(repo: Repository, job: Job) {
-  const text = [repo.description, ...repo.bullets].join(" ");
-  const languages = [...new Set([repo.language, ...repo.languages].filter((v): v is string => Boolean(v)))];
-  const detected = stackTerms.filter((term) => requirementHit(text, term));
-  if (/\bC(?![+#])\b/.test(text)) detected.push("C");
-  const skills = [...new Set([...detected, ...languages])];
+  const skills=[...evidenceFor(repo).skills];
   const priorities = new Set([...job.mandatory, ...job.requirements, ...job.preferred].map((s) => s.toLowerCase()));
   return skills.sort((a, b) => Number(priorities.has(b.toLowerCase())) - Number(priorities.has(a.toLowerCase()))).slice(0, 5);
 }
 
 function getProjectBullets(repo: Repository) {
-  const saved = repo.bullets.map((line) => line.trim()).filter(Boolean);
+  const saved = evidenceFor(repo).bullets;
   if (saved.length) return saved.slice(0, 3);
-  const description = repo.description.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").trim();
-  if (description) return description.split(/(?<=[.!?])\s+(?=[A-Z0-9])/).slice(0, 2);
-
-  // Sparse GitHub records can still document a stack without implying features.
-  const languages = [...new Set([repo.language, ...repo.languages].filter(Boolean))];
-  if (languages.length) return [];
-  if (repo.topics.length) return [`Topics: ${repo.topics.slice(0, 5).join(", ")}`];
+  const evidence=evidenceFor(repo);
+  const implemented=evidence.records.filter(item=>item.source==="implementation");
+  if(implemented.length){
+    const framework=implemented.find(item=>["Express","FastAPI","Flask"].includes(item.skill));
+    if(framework && implemented.some(item=>item.skill==="API Development" && item.path===framework.path)){
+      return [`Implements HTTP endpoints using ${framework.skill}.`];
+    }
+    return [...new Set(implemented.map(item=>item.skill))].slice(0,2).map(skill=>`Uses ${skill} in the project source.`);
+  }
+  if(evidence.skills.length) return [];
+  if(evidence.description) {
+    const scope=evidence.description.match(/\b(flight management|cpu scheduling|e-commerce|car rental|fleet management|checkout|web dashboard|booking|order management|inventory management|forecasting|web application)\b/i);
+    return scope ? ["Project focus · "+scope[0].toLowerCase()] : [];
+  }
   return undefined;
 }
 
@@ -91,12 +86,10 @@ function contextScore(jobText: string, evidence: string) {
 }
 
 function scoreRepository(repo: Repository, job: Job, manual: boolean) {
-  repo = { ...repo, description: completedText(repo.description), bullets: repo.bullets.map(completedText).filter(Boolean) };
   const bullets = getProjectBullets(repo);
   if (!bullets) return undefined;
-  const searchText = [
-    repo.description, repo.language, ...repo.languages, ...(repo.evidence ?? []), ...repo.bullets,
-  ].filter(Boolean).join(" ");
+  const evidence=evidenceFor(repo);
+  const searchText=evidence.text;
   const skills = Array.from(new Set([
     ...job.requirements,
     ...job.mandatory,
@@ -117,10 +110,11 @@ function scoreRepository(repo: Repository, job: Job, manual: boolean) {
   const titleTerms = new Set(words(job.title).filter((word) => !genericJobTerms.has(word)));
   const domainHits = new Set(words(searchText).filter((word) => titleTerms.has(word))).size;
 
-  const demonstrated = competencies(searchText);
+  const demonstrated = evidence.contextSignals;
   const overlap = competencies(jobText).filter(item => demonstrated.includes(item));
-  const score = overlap.length * 3 + tradingScore + forecastingScore + skillScore + domainHits * 2 + contextScore(jobText, searchText);
+  const score = (evidence.records.some(item=>item.source==="implementation") && skillScore ? 4 : 0) + overlap.length * 3 + tradingScore + forecastingScore + skillScore + domainHits * 2 + contextScore(jobText, evidence.context);
   if (!score && !manual) return undefined;
+  if(!manual && !evidence.skills.length && !bullets.length) return undefined;
   return { repo, bullets, score, coverage: [...overlap, ...skills.filter(skill => matchesSkill(searchText, skill))] };
 }
 
@@ -133,20 +127,32 @@ export function selectResumeProjects(repositories: Repository[], selectionJob: J
   const chosen: Candidate[] = [];
   const covered = new Set<string>();
   const priority = (candidate: Candidate) => candidate.score +
+    Number(candidate.repo.evidence?.includes("README") ?? false) +
+    Number(candidate.repo.findings?.some(item=>item.source==="test") ?? false) -
+    (/\b(tutorial|clone|starter template)\b/i.test(candidate.repo.description)?4:0) +
     (chosen.length ? candidate.coverage.filter(signal => !covered.has(signal)).length * 4 : 0);
   while (candidates.length && chosen.length < limit) {
     candidates.sort((left, right) => priority(right) - priority(left) ||
       left.repo.name.localeCompare(right.repo.name) || left.repo.url.localeCompare(right.repo.url));
     const next = candidates.shift()!;
+    if(!manual && chosen.some(item=>item.repo.url===next.repo.url ||
+      (item.repo.description===next.repo.description && item.coverage.join()===next.coverage.join() &&
+       item.bullets.join()===next.bullets.join()))) continue;
+    next.incremental=next.coverage.filter(signal=>!covered.has(signal));
+    if(!manual && next.coverage.length && next.coverage.some(skill=>selectionJob.requirements.includes(skill)) && !next.incremental.length &&
+      chosen.some(item=>item.coverage.length && item.coverage.every(signal=>next.coverage.includes(signal))) &&
+      !projectDomains.some(({pattern})=>next.repo.description.toLowerCase().match(pattern) &&
+        !chosen.some(item=>item.repo.description.toLowerCase().match(pattern)))) continue;
     chosen.push(next);
     for (const signal of next.coverage) covered.add(signal);
   }
-  return chosen.map(({ repo, bullets, score, coverage }) => ({
+  return chosen.map(({ repo, bullets, score, coverage, incremental }) => ({
+      incremental,
       coverage,
       relevancePoints: score,
-      evidence: repo.evidence ?? [],
+      evidence: evidenceFor(repo).records.filter(item=>item.strength==="direct").map(item=>item.skill+" · "+item.explanation),
       name: repo.name,
-      description: repo.description,
+      description: "",
       skills: projectSkills(repo, selectionJob),
       bullets,
       url: repo.url,

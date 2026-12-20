@@ -1,3 +1,5 @@
+import { inspectFile, priority } from "./source-evidence.ts";
+import type { Finding } from "./evidence";
 import type { Repository } from "./store";
 
 type GitHubRepository = {
@@ -80,7 +82,19 @@ async function fetchGitHubJson(url: string, headers: HeadersInit): Promise<unkno
   }
   if (!response.ok) throw githubError(response);
   try {
-    return await response.json();
+    const reader=response.body?.getReader();
+    if(!reader) throw new Error("No response");
+    const chunks:Uint8Array[]=[];
+    let total=0;
+    const max=url.includes("/contents/")?100000:6000000;
+    while(true){
+      const {done,value}=await reader.read();
+      if(done) break;
+      total+=value.length;
+      if(total>max){await reader.cancel();throw new Error("Response too large")}
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     throw new GitHubScanError("GitHub returned an unreadable response. Your previous repository data was preserved.");
   }
@@ -89,6 +103,7 @@ async function fetchGitHubJson(url: string, headers: HeadersInit): Promise<unkno
 async function fetchRepositories(username: string, headers: HeadersInit) {
   const repositories: GitHubRepository[] = [];
   for (let page = 1; ; page++) {
+    if(page>10) throw new GitHubScanError("Portfolio exceeds the scan limit. Previous data retained.");
     const query = new URLSearchParams({ per_page: "100", page: String(page), sort: "updated" });
     const response = await fetchGitHubJson(
       `https://api.github.com/users/${encodeURIComponent(username)}/repos?${query}`,
@@ -152,51 +167,86 @@ export async function scanGitHubRepositories(
   const githubRepositories = await fetchRepositories(username, headers);
   const deadline = Date.now() + 18000;
   let limited = false;
-  return mapWithLimit(githubRepositories, 4, async repo => {
-    const cached = previous.get(repo.id);
-    if (cached?.analysedAt && !cached.partial && cached.updatedAt === repo.updated_at && cached.url === repo.html_url) return cached;
-    let languages: string[] = [];
-    let partial = false;
-    const evidence: string[] = [];
+  let requests = token ? 100 : 48;
+  async function get(url:string){
+    if(limited || requests--<=0 || Date.now()>deadline) throw new GitHubScanError("Scan budget reached");
+    try { return await fetchGitHubJson(url,headers); }
+    catch(error){
+      if(error instanceof GitHubScanError && error.status===429) limited=true;
+      throw error;
+    }
+  }
+  const order = new Map(githubRepositories.map((repo,index)=>[repo.id,index]));
+  // Resume interrupted scans before checking unchanged commits.
+  const queue=[...githubRepositories].sort((a,b)=>
+    Number(Boolean(previous.get(b.id)?.partial))-Number(Boolean(previous.get(a.id)?.partial)));
+  const results=await mapWithLimit(queue,4,async repo=>{
+    const old=previous.get(repo.id);
+    const base="https://api.github.com/repos/"+[repo.owner.login,repo.name].map(encodeURIComponent).join("/");
+    const branch=encodeURIComponent(repo.default_branch || "HEAD");
+    let sha="";
+    let languages:string[]=[];
+    let findings:Finding[]=[];
+    let pending:string[]=[];
+    let partial=false;
+    let truncated=false;
+    const evidence=new Set<string>();
     try {
-      if (limited || Date.now() > deadline) throw new GitHubScanError("Rescan to finish indexing.");
-      languages = await fetchLanguages(repo, headers);
-      const base = [repo.owner.login, repo.name].map(encodeURIComponent).join("/");
-      const tree = await fetchGitHubJson(
-        `https://api.github.com/repos/${base}/git/trees/${encodeURIComponent(repo.default_branch || "HEAD")}?recursive=1`, headers);
-      if (!isRecord(tree) || !Array.isArray(tree.tree)) throw new GitHubScanError("Missing tree");
-      partial = Boolean(tree.truncated);
-      for (const file of tree.tree) {
-        if (!isRecord(file) || file.type !== "blob" || typeof file.path !== "string") continue;
-        const path = file.path;
-        if (/(^|\/)(node_modules|vendor|dist)\//.test(path)) continue;
-        if (/(^|\/)(api|routes)\/.*\.(ts|js|py|go)$/i.test(path)) evidence.push("API routes");
-        if (/\.(test|spec)\.|(^|\/)tests?\//i.test(path)) evidence.push("Tests");
-        if (/schema\.prisma$|migrations\/.*\.sql$/i.test(path)) evidence.push("Database schema");
-        if (/(^|\/)Dockerfile$|docker-compose\.ya?ml$/i.test(path)) evidence.push("Docker configuration");
-        if (/^\.github\/workflows\//.test(path)) evidence.push("Automation workflows");
-        if (/^readme\./i.test(path)) evidence.push("README");
-        if (/(^|\/)(package\.json|requirements\.txt|pyproject\.toml|pom\.xml|build\.gradle|Cargo\.toml|go\.mod)$/.test(path)) evidence.push(path.split("/").pop()!);
+      if(repo.default_branch){
+        const ref=await get(base+"/git/ref/heads/"+branch);
+        if(!isRecord(ref) || !isRecord(ref.object) || typeof ref.object.sha!=="string" || !/^[a-f0-9]{40}$/i.test(ref.object.sha)) throw new GitHubScanError("Missing commit");
+        sha=ref.object.sha;
       }
-    } catch (error) {
-      if (error instanceof GitHubScanError && error.status === 429) limited = true;
-      partial = true;
-      if (!languages.length && cached) return { ...cached, partial };
+      const unchanged=old?.analysedAt && (sha ? old.sha===sha : old.updatedAt===repo.updated_at);
+      if(unchanged && !old.partial) return {...old,url:repo.html_url,name:repo.name,description:repo.description ?? "",topics:repo.topics,stars:repo.stargazers_count,updatedAt:repo.updated_at};
+      if(unchanged && old.pending?.length){
+        pending=[...old.pending];
+        languages=old.languages;
+        findings=[...(old.findings ?? [])];
+        old.evidence?.forEach(marker=>evidence.add(marker));
+        truncated=evidence.has("Truncated tree");
+      } else {
+        if(limited || requests--<=0 || Date.now()>deadline) throw new GitHubScanError("Scan budget reached");
+        languages=await fetchLanguages(repo,headers);
+        const tree=await get(base+"/git/trees/"+(sha || branch)+"?recursive=1");
+        if(!isRecord(tree) || !Array.isArray(tree.tree)) throw new GitHubScanError("Missing tree");
+        truncated=Boolean(tree.truncated) || tree.tree.length>12000;
+        if(truncated) evidence.add("Truncated tree");
+        const files:{path:string;rank:number}[]=[];
+        for(const item of tree.tree.slice(0,12000)){
+          if(!isRecord(item) || item.type!=="blob" || typeof item.path!=="string" || item.path.length>180 || item.mode==="120000") continue;
+          const path=item.path;
+          const rank=priority(path);
+          if(!rank) continue;
+          if(/(^|\/)(api|routes)\//i.test(path)) evidence.add("API routes");
+          if(/Dockerfile$/i.test(path)) evidence.add("Docker configuration");
+          if(/README\.md$/i.test(path)) evidence.add("README");
+          if(typeof item.size==="number" && item.size>0 && item.size<=48000 && !path.split("/").includes("..")) files.push({path,rank});
+        }
+        files.sort((a,b)=>b.rank-a.rank);
+        const sample=new Map<number,string>();
+        for(const file of files) if(!sample.has(file.rank)) sample.set(file.rank,file.path);
+        pending=[...new Set([...sample.values(),...files.map(file=>file.path)])].slice(0,6);
+      }
+      while(pending.length){
+        const path=pending[0];
+        const file=await get(base+"/contents/"+path.split("/").map(encodeURIComponent).join("/")+"?ref="+(sha || branch));
+        if(!isRecord(file) || file.encoding!=="base64" || typeof file.content!=="string" || file.content.length>68000) throw new GitHubScanError("Invalid file response");
+        findings.push(...inspectFile(path,Buffer.from(file.content,"base64").toString("utf8")));
+        pending.shift();
+      }
+      partial=truncated;
+    }catch(error){
+      if(error instanceof GitHubScanError && error.status===429) limited=true;
+      if(old && !pending.length) return {...old,partial:true};
+      partial=true;
     }
     return {
-    analysedAt: new Date().toISOString(),
-    evidence: [...new Set(evidence)],
-    partial,
-    id: repo.id,
-    name: repo.name,
-    description: repo.description ?? "",
-    language: repo.language,
-    languages,
-    topics: repo.topics,
-    stars: repo.stargazers_count,
-    updatedAt: repo.updated_at,
-    url: repo.html_url,
-    bullets: cached?.bullets ?? [],
+      sha,findings,pending,partial,analysedAt:new Date().toISOString(),evidence:[...evidence],
+      id:repo.id,name:repo.name,description:repo.description ?? "",language:repo.language,languages,
+      topics:repo.topics,stars:repo.stargazers_count,updatedAt:repo.updated_at,url:repo.html_url,
+      bullets:old?.bullets ?? [],
     };
   });
+  return results.sort((a,b)=>order.get(a.id)!-order.get(b.id)!);
 }

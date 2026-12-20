@@ -21,6 +21,7 @@ export type JobCreateBody = {
   description: string;
 };
 export type ApplicationWriteBody = {
+  applicationId?:string;
   jobId: string;
   status: string;
   appliedAt?: string | null;
@@ -217,7 +218,7 @@ export function isProfilePatch(value: unknown): value is ProfilePatch {
       !hasOnlyKeys(links, ["github", "linkedin", "portfolio"]) ||
       !Object.keys(links).length ||
       !Object.entries(links).every(([key, link]) =>
-        ["github", "linkedin", "portfolio"].includes(key) && isBoundedString(link, 2_048)
+        ["github", "linkedin", "portfolio"].includes(key) && isBoundedString(link, 2_048) && (!link || /^https?:\/\/[^\s]+$/i.test(link))
       )) return false;
   }
   return true;
@@ -265,8 +266,9 @@ export function isJobCreateBody(value: unknown): value is JobCreateBody {
 
 export function isApplicationWriteBody(value: unknown): value is ApplicationWriteBody {
   if (!isRecord(value) ||
-    !hasOnlyKeys(value, ["jobId", "status", "appliedAt", "followUpAt", "notes", "resumeVersion"]) ||
+    !hasOnlyKeys(value, ["applicationId", "jobId", "status", "appliedAt", "followUpAt", "notes", "resumeVersion"]) ||
     !isBoundedString(value.jobId, 128, false) ||
+    !isOptionalBoundedString(value,"applicationId",128) ||
     typeof value.status !== "string" ||
     !applicationStatuses.has(value.status) ||
     !isOptionalNullableDate(value, "appliedAt") ||

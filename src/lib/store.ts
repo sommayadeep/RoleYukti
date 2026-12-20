@@ -18,6 +18,9 @@ export type CareerProfile = {
 };
 
 export type Repository = {
+  findings?: import("./evidence").Finding[];
+  sha?: string;
+  pending?: string[];
   evidence?: string[];
   analysedAt?: string;
   partial?: boolean;
@@ -34,6 +37,8 @@ export type Repository = {
 };
 
 export type Job = {
+  mergedInto?:string;
+  archived?:boolean;
   id: string;
   title: string;
   company: string;
@@ -43,13 +48,16 @@ export type Job = {
   requirements: string[];
   mandatory: string[];
   preferred: string[];
+  optional?: string[];
   applyUrl: string;
   createdAt: string;
 };
 
 export type Match = {
+  eligibility: import("./eligibility").Check[];
   engine: string;
   confidence: string;
+  confidenceReason:string;
   inferred: string[];
   transferable: string[];
   reasons: string[];
@@ -63,6 +71,7 @@ export type Match = {
 };
 
 export type Application = {
+  originalJobId?:string;
   id: string;
   jobId: string;
   status: string;
@@ -74,6 +83,8 @@ export type Application = {
 };
 
 export type ResumeVersion = {
+  originalJobId?:string;
+  archived?:boolean; updatedAt?:string; parentId?:string;
   id: string;
   jobId: string;
   content: Record<string, unknown>;

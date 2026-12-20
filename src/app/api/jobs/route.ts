@@ -1,4 +1,5 @@
-import { samePosting } from "@/lib/posting";
+import {isJobChange} from "@/lib/revisions";
+import { samePosting, mergePosting, restorePosting } from "@/lib/posting";
 import { NextRequest } from "next/server";
 import { readData } from "@/lib/store";
 import { reanalyseJob, calculateMatch, extractRequirements } from "@/lib/match";
@@ -38,13 +39,14 @@ export async function POST(request: NextRequest) {
     requirements: extracted.requirements,
     mandatory: extracted.mandatory,
     preferred: extracted.preferred,
+    optional: extracted.optional,
     applyUrl: body.applyUrl?.trim() || "",
     createdAt: new Date().toISOString(),
   };
   const data = versioned.workspace.data;
-  const prior = data.jobs.find((item) => samePosting(item, job));
+  const prior = data.jobs.find((item) => !item.mergedInto && samePosting(item, job));
   if (prior) {
-    Object.assign(prior, extracted);
+    Object.assign(prior, extracted, {archived:false});
     if (!prior.applyUrl) prior.applyUrl = job.applyUrl;
     Object.assign(job, prior);
   } else data.jobs.unshift(job);
@@ -52,4 +54,27 @@ export async function POST(request: NextRequest) {
   const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
   if (!saved.ok) return saved.response;
   return versionedJson({ job, match: data.matches[job.id] }, saved.revision);
+}
+
+export async function PATCH(request:NextRequest){
+  const auth=await getAuthenticatedClient();
+  if("response" in auth) return auth.response;
+  const parsed=await readJsonBody(request,isJobChange,"archive request");
+  if(!parsed.ok) return privateJson({error:parsed.error},{status:parsed.status});
+  const result=await readWorkspaceForMutation(request,auth.supabase,auth.userId);
+  if(!result.ok) return result.response;
+  const job=result.workspace.data.jobs.find(item=>item.id===parsed.value.id);
+  if(!job) return privateJson({error:"Opportunity not found"},{status:404});
+  const change=parsed.value;
+  const data=result.workspace.data;
+  if("archived" in change){
+    if(change.archived) job.archived=true;
+    else restorePosting(data,job);
+  } else {
+    const target=data.jobs.find(item=>item.id===change.mergeInto);
+    if(!target || !mergePosting(data,job,target)) return privateJson({error:"Select matching copies of the same posting."},{status:400});
+  }
+  const saved=await commitWorkspace(auth.supabase,auth.userId,result.workspace);
+  if(!saved.ok) return saved.response;
+  return versionedJson({ok:true},saved.revision);
 }

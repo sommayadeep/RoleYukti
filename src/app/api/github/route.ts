@@ -1,3 +1,4 @@
+import {requestStatus} from "@/lib/request-limit";
 import { NextRequest } from "next/server";
 import { isGitHubScanBody, isRepositoryBulletUpdate, readJsonBody } from "@/lib/api-validation";
 import { scanGitHubRepositories, GitHubScanError } from "@/lib/github-scan";
@@ -19,6 +20,8 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const auth = await getAuthenticatedClient();
   if ("response" in auth) return auth.response;
+  const status=await requestStatus(auth.supabase,auth.userId,"github");
+  if(status!==200) return privateJson({error:status===429?"Request limit reached. Retry in one minute.":"Request limits unavailable. Retry later."},{status});
   const parsed = await readJsonBody(request, isGitHubScanBody, "GitHub scan request");
   if (!parsed.ok) return privateJson({ error: parsed.error }, { status: parsed.status });
   const versioned = await readWorkspaceForMutation(request, auth.supabase, auth.userId);

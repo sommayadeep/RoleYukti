@@ -1,3 +1,5 @@
+import {sections} from "./revisions.ts";
+import {categoryFor,uniqueSkills} from "./skill-matcher.ts";
 import type { CareerProfile } from "./store";
 
 export type ResumeProject = {
@@ -11,6 +13,7 @@ export type ResumeProject = {
 };
 
 export type ResumeContent = {
+  order?:string[];
   profile: CareerProfile;
   summary: string;
   skills: string[];
@@ -20,18 +23,7 @@ export type ResumeContent = {
   projects: ResumeProject[];
 };
 
-const monthRange = /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{4}\s*[–-]\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{4}\b/i;
-const languageSkills = new Set(["c", "c++", "python", "javascript", "java", "typescript (familiar)"]);
-const aiSkills = new Set([
-  "scikit-learn", "pandas", "numpy", "random forest", "histgradientboosting",
-  "reinforcement learning (openenv)", "rag", "langgraph", "chromadb",
-  "sentence-transformers", "llm apis (openai, gemini, grok, ollama)",
-]);
-const coreSkills = new Set([
-  "data structures and algorithms (160+ leetcode problems)", "oop", "dbms",
-  "api development", "full-stack development", "machine learning",
-]);
-
+const monthRange = /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{4}\s*[–—-]\s*(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{4}|Present|Current)\b/i;
 export function escapeLatex(value: string) {
   return value.replace(/[\\{}#$%&_~^]/g, (character) => ({
     "\\": "\\textbackslash{}",
@@ -51,7 +43,8 @@ function safeHref(value: string, label: string) {
   try {
     const url = new URL(value);
     if (!["http:", "https:", "mailto:", "tel:"].includes(url.protocol)) return escapeLatex(label);
-    if (/[{}\\%#^]/.test(url.href)) return escapeLatex(label);
+    if (/[{}\\^]/.test(url.href) || url.username || url.password) return escapeLatex(label);
+    if (/[#%]/.test(url.href)) return `\\href{${escapeLatex(url.href)}}{${escapeLatex(label)}}`;
     return `\\href{\\detokenize{${url.href}}}{${escapeLatex(label)}}`;
   } catch {
     return escapeLatex(label);
@@ -62,21 +55,13 @@ function splitSentences(text: string) {
   return text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+(?=[A-Z0-9])/).filter(Boolean);
 }
 
-function groupedSkills(skills: string[]) {
-  const groups = [
-    { label: "Languages", values: [] as string[] },
-    { label: "AI/ML", values: [] as string[] },
-    { label: "Web and Tools", values: [] as string[] },
-    { label: "Core", values: [] as string[] },
-  ];
-  for (const skill of skills) {
-    const value = skill.toLowerCase();
-    const group = languageSkills.has(value) ? groups[0]
-      : aiSkills.has(value) ? groups[1]
-        : coreSkills.has(value) ? groups[3] : groups[2];
-    group.values.push(skill);
+function groupedSkills(skills:string[]){
+  const groups=new Map<string,string[]>();
+  for(const value of uniqueSkills(skills)){
+    const label=categoryFor(value);
+    groups.set(label,[...(groups.get(label) ?? []),value]);
   }
-  return groups.filter((group) => group.values.length);
+  return [...groups].map(([label,values])=>({label,values}));
 }
 
 function itemize(items: string[]) {
@@ -95,17 +80,12 @@ function linkedLine(value: string, label: string) {
 
 export function buildResumeLatex(content: ResumeContent, compact = false) {
   const profile = content.profile;
-  const bodySize = compact ? "8.3" : "9";
-  const lineHeight = compact ? "9.2" : "10.1";
-  const margin = compact ? "0.95cm" : "1.15cm";
-  const educationMatch = content.education.match(monthRange);
-  const educationDate = educationMatch?.[0] ?? "";
-  const educationInstitution = educationMatch?.index !== undefined
-    ? content.education.slice(0, educationMatch.index).trim()
-    : content.education;
-  const educationDegree = educationMatch?.index !== undefined
-    ? content.education.slice(educationMatch.index + educationMatch[0].length).trim()
-    : "";
+  const length=[content.summary,content.education,...content.experience,...content.skills,
+    ...content.certifications,...content.projects.flatMap(item=>item.bullets ?? [item.description])].join(" ").length;
+  const dense=compact || length>3000;
+  const bodySize=dense?"10":"11";
+  const lineHeight=dense?"12":"14";
+  const margin=dense?"1.35cm":"1.8cm";
   const contact = [
     escapeLatex(profile.location),
     profile.phone ? linkedLine(`tel:${profile.phone.replace(/[^\d+]/g, "")}`, profile.phone) : "",
@@ -139,16 +119,23 @@ export function buildResumeLatex(content: ResumeContent, compact = false) {
       itemize(bullets),
     ].filter(Boolean).join("\n");
   }).join("\n");
-  const projectsSection = content.projects.length
-    ? `\\resumeSection{Projects}\n${projects}`
-    : "";
-
   const skillRows = groupedSkills(content.skills)
     .map((group) => `\\textbf{${escapeLatex(group.label)}:} ${escapeLatex(group.values.join(", "))}\\par`)
     .join("\n");
 
+  const body:Record<string,string>={
+    Summary:escapeLatex(content.summary),
+    Education:content.education.split("\n").map(escapeLatex).join("\\par\n"),
+    Skills:skillRows,
+    Experience:experience,
+    Projects:projects,
+    "Achievements and Certifications":itemize(content.certifications),
+  };
+  const ordered=(content.order ?? sections).filter(name=>sections.includes(name) && body[name])
+    .map(name=>`\\resumeSection{${name}}\n${body[name]}`).join("\n");
+
   return String.raw`\documentclass[10pt,a4paper]{article}
-\usepackage[a4paper,margin=${margin},top=0.75cm,bottom=0.7cm]{geometry}
+\usepackage[a4paper,margin=${margin}]{geometry}
 \usepackage{hyperref}
 \hypersetup{colorlinks=true,urlcolor=blue,linkcolor=black}
 \setlength{\parindent}{0pt}
@@ -157,6 +144,8 @@ export function buildResumeLatex(content: ResumeContent, compact = false) {
 \pagestyle{empty}
 \newcommand{\resumeSection}[1]{\par\vspace{4pt}\noindent\textbf{\MakeUppercase{#1}}\par\vspace{1pt}\hrule height 0.35pt\vspace{2pt}}
 \begin{document}
+\raggedright
+\setlength{\emergencystretch}{2em}
 \fontsize{${bodySize}pt}{${lineHeight}pt}\selectfont
 \begin{center}
 {\fontsize{17pt}{19pt}\selectfont\bfseries ${escapeLatex(profile.name)}}\par
@@ -165,18 +154,7 @@ export function buildResumeLatex(content: ResumeContent, compact = false) {
 {\fontsize{8.2pt}{9.5pt}\selectfont ${links}}
 \end{center}
 \vspace{-2pt}
-${content.summary ? '\\resumeSection{Summary}' : ''}
-${escapeLatex(content.summary)}
-${content.education ? '\\resumeSection{Education}' : ''}
-\noindent\textbf{${escapeLatex(educationInstitution)}}\hfill ${escapeLatex(educationDate)}\par
-${escapeLatex(educationDegree)}
-${content.skills.length ? '\\resumeSection{Skills}' : ''}
-${skillRows}
-${content.experience.length ? '\\resumeSection{Experience}' : ''}
-${experience}
-${projectsSection}
-${content.certifications.length ? '\\resumeSection{Achievements and Certifications}' : ''}
-${itemize(content.certifications)}
+${ordered}
 \end{document}
 `;
 }

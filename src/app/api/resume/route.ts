@@ -1,3 +1,6 @@
+import {isRevision} from "@/lib/revisions";
+import type {ResumeProject} from "@/lib/resume-latex";
+import { tailor, reviewClaims } from "@/lib/tailor";
 import { isDeepStrictEqual } from "node:util";
 import { NextRequest } from "next/server";
 import { readData } from "@/lib/store";
@@ -6,20 +9,6 @@ import { selectResumeProjects } from "@/lib/project-selection";
 import { getAuthenticatedClient, privateJson } from "@/lib/supabase/server";
 import { isResumeCreateBody, readJsonBody } from "@/lib/api-validation";
 import { commitWorkspace, readWorkspaceForMutation, versionedJson } from "@/lib/workspace-version";
-
-function splitCertificationItems(items: string[]) {
-  return items
-    .flatMap((item) => item
-      .replace(/\s+(?=Google The Big Code\b)/i, "\n")
-      .replace(/\s+(?=\d+(?:st|nd|rd|th) place\b)/i, "\n")
-      .split(/\n/))
-    .map((item) => item.trim())
-    .filter((item, index, all) =>
-      item && !all.some((other, otherIndex) =>
-        index !== otherIndex && item.length > other.length && item.toLowerCase().includes(other.toLowerCase())
-      )
-    );
-}
 
 export async function GET(request: NextRequest) {
   const auth = await getAuthenticatedClient();
@@ -60,24 +49,54 @@ export async function POST(request: NextRequest) {
     content: {
       profile: data.profile,
       title: `${job.title} · ${job.company}`,
-      summary: data.profile.summary,
-      skills: skills ? [...new Set(skills)] : match.matched.slice(0, 14),
+      ...tailor(data.profile, job, skills ?? match.matched.slice(0,14)),
       analysis: match,
-      experience: data.profile.experience,
       education: data.profile.education,
       projects,
-      certifications: splitCertificationItems(data.profile.certifications),
+      certifications: [...new Set(data.profile.certifications)],
       matchedRequirements: match?.matched ?? [],
       missingRequirements: match?.missing ?? [],
       unsupportedClaims: [] as string[],
     },
     createdAt: new Date().toISOString(),
   };
-  const previous = data.resumeVersions.find(item => item.jobId === jobId &&
+  resume.content.unsupportedClaims=reviewClaims(resume.content);
+  const previous = data.resumeVersions.find(item => !item.archived && item.jobId === jobId &&
     isDeepStrictEqual(item.content, resume.content));
   if (previous) return versionedJson(previous, versioned.workspace.revision);
   data.resumeVersions.unshift(resume);
   const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
   if (!saved.ok) return saved.response;
   return versionedJson(resume, saved.revision);
+}
+
+export async function PATCH(request:NextRequest){
+  const auth=await getAuthenticatedClient();
+  if("response" in auth) return auth.response;
+  const parsed=await readJsonBody(request,isRevision,"version changes");
+  if(!parsed.ok) return privateJson({error:parsed.error},{status:parsed.status});
+  const result=await readWorkspaceForMutation(request,auth.supabase,auth.userId);
+  if(!result.ok) return result.response;
+  const edit=parsed.value;
+  const list=result.workspace.data.resumeVersions;
+  const original=list.find(item=>item.id===edit.id);
+  if(!original) return privateJson({error:"Version not found"},{status:404});
+  const now=new Date().toISOString();
+  if("archived" in edit){
+    original.archived=edit.archived;
+    original.updatedAt=now;
+  } else {
+    const projects=original.content.projects as ResumeProject[];
+    if(!Array.isArray(projects) || projects.length!==edit.bullets.length) return privateJson({error:"Project list changed"},{status:409});
+    const content={...original.content,title:edit.title.trim(),summary:edit.summary,experience:edit.experience,
+      order:edit.order,projects:projects.map((project,index)=>({...project,description:"",bullets:edit.bullets[index]}))};
+    const revised={...content,unsupportedClaims:reviewClaims(content as unknown as import("@/lib/resume-latex").ResumeContent)};
+    if(list.some(item=>!item.archived && item.jobId===original.jobId && isDeepStrictEqual(item.content,revised))){
+      return versionedJson({duplicate:true},result.workspace.revision);
+    }
+    list.unshift({id:crypto.randomUUID(),jobId:original.jobId,content:revised,createdAt:now,updatedAt:now,parentId:original.id,originalJobId:original.originalJobId});
+  }
+  const saved=await commitWorkspace(auth.supabase,auth.userId,result.workspace);
+  if(!saved.ok) return saved.response;
+  return versionedJson({ok:true},saved.revision);
 }

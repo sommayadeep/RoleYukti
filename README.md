@@ -6,22 +6,22 @@
 
 ## What is RoleYukti?
 
-[RoleYukti](https://roleyukti.vercel.app/) is a standalone resume builder and job application tracker created by Sommayadeep Saha. It compares a job description with your career profile and GitHub projects, highlights matching and missing skills, and creates a tailored one-page resume you can export as PDF or LaTeX. Each account has its own private workspace.
+[RoleYukti](https://roleyukti.vercel.app/) is a standalone resume builder and job application tracker created by Sommayadeep Saha. It compares a job description with your career profile and GitHub projects, highlights matching and missing skills, and creates a tailored resume you can export as PDF or LaTeX. Each account has its own private workspace.
 
 > **Transparent by design:** the current app uses deterministic matching rules, not a generative AI model. Its match percentage is a heuristic—not a probability of getting an interview or offer.
 
 ## What it does
 
 - **Build a career profile** with skills, experience, education, and links; import profile text from PDF or DOCX resumes.
-- **Review GitHub evidence** by scanning repositories and their languages, topics, and descriptions.
+- **Review GitHub evidence** by scanning public repository languages, metadata and selected files.
 - **Compare a role to your profile** using recognized skills from the job description, with matched, missing, and mandatory requirements shown.
 - **Prioritize relevant projects** using job-skill overlap and role-specific signals, then include up to four projects in a tailored resume.
-- **Review before exporting** with a generated resume preview; download a one-page PDF or its LaTeX source.
+- **Review before exporting** with a generated resume preview; download a PDF or its LaTeX source.
 - **Track applications** and update their status and notes.
 
 ## How matching works
 
-Engine 2.0 treats direct requirements and inferred competencies separately. It combines assessed category percentages using the following weights and divides by the sum of available weights.
+Engine 3.0 treats direct requirements and inferred competencies separately. It combines assessed category percentages using the following weights and divides by the sum of available weights.
 
 | Category | Weight |
 | --- | ---: |
@@ -33,7 +33,7 @@ Engine 2.0 treats direct requirements and inferred competencies separately. It c
 | Education | 5 |
 | Domain | 5 |
 
-Experience is normally omitted for internships. Missing mandatory skills remain visible. Sparse descriptions have low confidence. Project ranking rewards direct matches and additional coverage, with up to four projects per version. Review inferred signals and repository descriptions before exporting.
+Experience duration is assessed when the posting states a minimum. Missing mandatory skills remain visible. Sparse descriptions have low confidence. Project ranking rewards direct matches and additional coverage, with up to four projects per version. Review inferred signals and repository descriptions before exporting.
 
 See [implementation and verification notes](VERIFICATION.md) for evidence limits, rollout and test results.
 

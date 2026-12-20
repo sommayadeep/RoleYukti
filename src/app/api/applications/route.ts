@@ -23,7 +23,8 @@ export async function POST(request: NextRequest) {
   if (!data.jobs.some((job) => job.id === body.jobId)) {
     return privateJson({ error: "Job not found" }, { status: 404 });
   }
-  const existing = data.applications.find((application) => application.jobId === body.jobId);
+  const existing = data.applications.find((application) => application.jobId === body.jobId && (!body.applicationId || application.id===body.applicationId));
+  if(body.applicationId && !existing) return privateJson({error:"Application not found"},{status:404});
   if (existing) {
     existing.status = body.status;
     if (Object.hasOwn(body, "appliedAt")) existing.appliedAt = body.appliedAt ?? null;
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
     if (Object.hasOwn(body, "notes")) existing.notes = body.notes ?? "";
     if (Object.hasOwn(body, "resumeVersion")) {
       if (body.resumeVersion && !data.resumeVersions.some((resume) =>
-        resume.id === body.resumeVersion && resume.jobId === body.jobId
+        resume.id === body.resumeVersion && resume.jobId === body.jobId && resume.originalJobId===existing.originalJobId
       )) {
         return privateJson({ error: "Resume version not found for this opportunity" }, { status: 404 });
       }
@@ -39,7 +40,7 @@ export async function POST(request: NextRequest) {
     }
   } else {
     if (body.resumeVersion && !data.resumeVersions.some((resume) =>
-      resume.id === body.resumeVersion && resume.jobId === body.jobId
+      resume.id === body.resumeVersion && resume.jobId === body.jobId && !resume.originalJobId
     )) {
       return privateJson({ error: "Resume version not found for this opportunity" }, { status: 404 });
     }

@@ -1,3 +1,5 @@
+import {withinDocxBudget} from "@/lib/docx";
+import {requestStatus} from "@/lib/request-limit";
 import { NextRequest } from "next/server";
 import path from "path";
 import { parseResumeText } from "@/lib/resume-parser";
@@ -30,6 +32,8 @@ function hasExpectedMimeType(file: File, expected: string) {
 export async function POST(request: NextRequest) {
   const auth = await getAuthenticatedClient();
   if ("response" in auth) return auth.response;
+  const status=await requestStatus(auth.supabase,auth.userId,"upload");
+  if(status!==200) return privateJson({error:status===429?"Request limit reached. Retry in one minute.":"Request limits unavailable. Retry later."},{status});
   const versioned = await readWorkspaceForMutation(request, auth.supabase, auth.userId);
   if (!versioned.ok) return versioned.response;
 
@@ -53,7 +57,7 @@ export async function POST(request: NextRequest) {
   if (isPdf && (!isPdfContent(bytes) || !hasExpectedMimeType(file, "application/pdf"))) {
     return privateJson({ error: "The uploaded file is not a valid PDF" }, { status: 415 });
   }
-  if (!isPdf && (!isZipContent(bytes) || !hasExpectedMimeType(file, DOCX_MIME))) {
+  if (!isPdf && (!isZipContent(bytes) || !withinDocxBudget(bytes) || !hasExpectedMimeType(file, DOCX_MIME))) {
     return privateJson({ error: "The uploaded file is not a valid DOCX document" }, { status: 415 });
   }
 
@@ -81,35 +85,16 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  if (!text.trim()) {
+  if (!text.replace(/^--\s*\d+\s+of\s+\d+\s*--$/gim,"").trim()) {
     return privateJson({
-      error: "No selectable text was found. This may be a scanned PDF; try a text-based PDF or DOCX.",
+      error: "No selectable text was found. OCR is unavailable for scans; try a text-based PDF or DOCX.",
     }, { status: 422 });
   }
 
   const extracted = parseResumeText(text);
-  const current = versioned.workspace.data.profile;
-  versioned.workspace.data.profile = {
-    ...current,
-    ...Object.fromEntries(
-      Object.entries(extracted).filter(([, value]) =>
-        typeof value === "string" ? value.trim() : value !== undefined
-      )
-    ),
-    skills: Array.from(new Set([...current.skills, ...(extracted.skills ?? [])])),
-    experience: Array.from(new Set([...current.experience, ...(extracted.experience ?? [])])),
-    projects: Array.from(new Set([...current.projects, ...(extracted.projects ?? [])])),
-    certifications: Array.from(new Set([...current.certifications, ...(extracted.certifications ?? [])])),
-    links: { ...current.links, ...extracted.links },
-  };
-  return versionedJson({
-    profile: versioned.workspace.data.profile,
-    extracted: {
-      fields: Object.keys(extracted),
-      skills: extracted.skills?.length ?? 0,
-      experience: extracted.experience?.length ?? 0,
-      projects: extracted.projects?.length ?? 0,
-      certifications: extracted.certifications?.length ?? 0,
-    },
-  }, versioned.workspace.revision);
+  const changes = Object.entries(extracted).flatMap<{field:string;value:unknown;confidence:string}>(([field,value]) =>
+    field === "links" ? Object.entries(extracted.links ?? {}).map(([key,link])=>({
+      field:"links."+key,value:link,confidence:"URL pattern",
+    })) : [{field,value,confidence:["phone","email"].includes(field)?"Contact pattern":"Review inferred field"}]);
+  return versionedJson({ changes, source: isPdf ? "PDF" : "DOCX" }, versioned.workspace.revision);
 }

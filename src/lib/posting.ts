@@ -43,3 +43,30 @@ export function groupPostings<T extends Pick<Job, "title" | "company" | "descrip
   }
   return groups;
 }
+
+// Both source records stay in the workspace. Links can be reversed using the saved IDs.
+export function mergePosting(data:import("./store").Data,source:Job,target:Job){
+  if(source.id===target.id || source.mergedInto || target.mergedInto || target.archived ||
+    data.jobs.some(job=>job.mergedInto===source.id) || !samePosting(source,target)) return false;
+  const links=[...data.applications,...data.resumeVersions];
+  source.mergedInto=target.id;
+  source.archived=true;
+  for(const record of links){
+    if(record.jobId!==source.id) continue;
+    record.originalJobId=source.id;
+    record.jobId=target.id;
+  }
+  return true;
+}
+
+export function restorePosting(data:import("./store").Data,source:Job){
+  if(source.mergedInto){
+    for(const record of [...data.applications,...data.resumeVersions]){
+      if(record.originalJobId!==source.id) continue;
+      record.jobId=source.id;
+      delete record.originalJobId;
+    }
+    delete source.mergedInto;
+  }
+  source.archived=false;
+}
