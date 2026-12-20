@@ -224,11 +224,91 @@ test("preferred qualifications do not become eligibility gates",()=>{
   assert.equal(result.score,100);
 });
 
-test("sum qualifying employment intervals without double counting overlap",()=>{
+test("sum qualifying employment intervals without double counting overlap",t=>{
+  t.mock.timers.enable({apis:["Date"], now:Date.UTC(2026,11,20)});
   const role=job("8 years of experience required");
   const assess=experience=>calculateMatch({...empty,experience},[],role).eligibility[0].status;
   assert.equal(assess(["Jan 2020 - Jan 2024","Jan 2016 - Jan 2020"]),"Satisfied");
   assert.equal(assess(["Jan 2016 - Jan 2021","Jan 2019 - Jan 2023"]),"Not satisfied");
   assert.equal(assess(["Jan 2016 - Jan 2020","Intern Jan 2020 - Jan 2024"]),"Not satisfied");
-  assert.equal(assess(["Jan 2016 - Jan 2020","Jan 2020 - Present"]),"Unverified");
+  assert.equal(assess(["Jan 2016 - Jan 2020","Jan 2020 - Present"]),"Satisfied");
+  assert.equal(assess(["Jan 2016 - Jan 2020","Undated developer role"]),"Unverified");
+});
+
+test("and/or accepts Python alone without crediting Java", () => {
+  const result = calculateMatch({...empty, skills:["Python"]}, [], job("Java and/or Python required"));
+  assert.equal(result.score, 100);
+  assert.deepEqual(result.matched, ["Python"]);
+  assert.deepEqual(result.eligibilityFlags, []);
+  assert.deepEqual(result.missing, []);
+});
+
+test("graduation alternatives include the second cohort", () => {
+  const role = job("Graduating in 2027 or 2028");
+  const check = year => calculateMatch({...empty, graduationYear:year}, [], role).eligibility[0];
+  assert.equal(check("2028")?.status, "Satisfied");
+  assert.equal(check("2026")?.status, "Not satisfied");
+});
+
+test("graduation ranges include both endpoints and intermediate years", () => {
+  const role = job("Graduating between 2027 and 2029");
+  const check = year => calculateMatch({...empty, graduationYear:year}, [], role).eligibility[0];
+  for (const year of ["2028","2027","2029"]) assert.equal(check(year)?.status, "Satisfied");
+  for (const year of ["2026","2030"]) assert.equal(check(year)?.status, "Not satisfied");
+  assert.equal(check("")?.status, "Unverified");
+});
+
+test("written experience minimum is enforced at 36 months", () => {
+  const role = job("Three years of experience required");
+  const check = n => calculateMatch({...empty, experience:[n+" months"]}, [], role).eligibility[0];
+  assert.equal(check(35)?.status, "Not satisfied");
+  assert.equal(check(36)?.status, "Satisfied");
+});
+
+test("ongoing employment uses the evaluation month", t => {
+  t.mock.timers.enable({apis:["Date"], now:Date.UTC(2026,11,20)});
+  const check = () => calculateMatch({...empty,experience:["Developer Jan 2020 – Present"]}, [],
+    job("3 years of experience required")).eligibility[0];
+  assert.equal(check().status, "Satisfied");
+  assert.match(check().detail, /83 months/);
+  t.mock.timers.setTime(Date.UTC(2022,11,1));
+  assert.equal(check().status, "Not satisfied");
+});
+
+test("negated alternatives supply no scoreable requirements", () => {
+  const role = job("No need for Python or Java");
+  const result = calculateMatch({...empty,skills:["Python","Java"]}, [], role);
+  assert.equal(result.score, null);
+  assert.deepEqual(role.mandatory, []);
+  assert.deepEqual(role.requirements, []);
+});
+
+test("education range spanning the current year is still in progress", t => {
+  t.mock.timers.enable({apis:["Date"], now:Date.UTC(2026,11,20)});
+  const result = calculateMatch({...empty,education:"B.Tech 2024–2028"}, [],
+    job("Completed bachelor's degree required"));
+  assert.equal(result.eligibility[0].status, "In progress");
+});
+
+test("graduation choices do not imply intermediate years or change deadlines", () => {
+  const check = (description, graduationYear) =>
+    calculateMatch({...empty, graduationYear}, [], job(description)).eligibility[0].status;
+  assert.equal(check("Class of 2025 or 2029", "2027"), "Not satisfied");
+  assert.equal(check("Graduating by 2029", "2027"), "Satisfied");
+  assert.equal(check("Graduation year: 2025–2029", "2027"), "Satisfied");
+});
+
+test("mixed negation stops before the next required clause", () => {
+  const role = job("No need for Go or Rust, but JavaScript required");
+  assert.deepEqual(role.requirements, ["JavaScript"]);
+  assert.deepEqual(role.mandatory, ["JavaScript"]);
+  assert.deepEqual(role.optional, ["Go", "Rust"]);
+});
+
+test("current jobs share a single timeline and written month thresholds", t => {
+  t.mock.timers.enable({apis:["Date"], now:Date.UTC(2026,0,1)});
+  const profile = {...empty,experience:["Engineer Jan 2024 to Current","Consultant Jun 2025 - Present"]};
+  const check = description => calculateMatch(profile, [], job(description)).eligibility[0].status;
+  assert.equal(check("Twenty-four months of professional experience"), "Satisfied");
+  assert.equal(check("Twenty five months of experience"), "Not satisfied");
 });

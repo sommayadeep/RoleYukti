@@ -13,7 +13,7 @@ const degrees = [
   ["Doctorate", /\b(?:ph\.?d|doctorate|doctoral degree)\b/i],
 ] as const;
 
-// A direct “A or B” chain is one requirement. Preserve the actual matched skill
+// A direct “or” or “and/or” chain is one requirement. Preserve the actual matched skill
 // separately so a resume never acquires the other alternatives.
 export function requirementGroups(text: string, skills: string[]): string[][] {
   const allowed = new Set(skills);
@@ -22,7 +22,7 @@ export function requirementGroups(text: string, skills: string[]): string[][] {
   for (let i = 1; i < hits.length; i++) {
     const left = hits[i-1], right = hits[i];
     if (!allowed.has(left.skill) || !allowed.has(right.skill)) continue;
-    if (!/^[ \t]+or[ \t]+$/i.test(text.slice(left.end, right.start))) continue;
+    if (!/^[ \t]+(?:and[ \t]*\/[ \t]*)?or[ \t]+$/i.test(text.slice(left.end, right.start))) continue;
     if (alternatives.has(right.skill)) continue;
     const group = alternatives.get(left.skill) ?? [left.skill];
     group.push(right.skill);
@@ -53,25 +53,61 @@ function eligibilityClauses(description: string) {
   return clauses.filter(Boolean);
 }
 
+const units = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const quantity = String.raw`\d+(?:\.\d+)?|(?:${tens.join("|")})(?:[ -](?:${units.slice(1,10).join("|")}))?|${units.join("|")}`;
+const durationPattern = String.raw`\b(${quantity})\+?[ -]*(years?|yrs?|months?|mos?)\b`;
+const minimumPattern = new RegExp(durationPattern + String.raw`\s+(?:of\s+)?(?:(?:professional|relevant|full[- ]time|work|industry|prior)\s+)*experience\b`, "i");
+const statedDuration = new RegExp(durationPattern, "i");
+
+function asMonths(match: RegExpMatchArray) {
+  const [first, second] = match[1].toLowerCase().split(/[ -]/);
+  const amount = /^\d/.test(first) ? Number(first) : units.includes(first)
+    ? units.indexOf(first)
+    : (tens.indexOf(first) + 2) * 10 + (second ? units.indexOf(second) : 0);
+  return amount * (/^y/i.test(match[2]) ? 12 : 1);
+}
+
+function graduationCheck(text: string, year: string): Check | undefined {
+  const match = text.match(/\b(?:class of|batch of|graduat(?:ion(?: year)?|ing|e))\s*:?\s*(?:(in|by|between|from)\s+)?(20\d{2})\b((?:[ \t]*(?:or|and|to|through|[-–—/])[ \t]*20\d{2}\b)*)/i);
+  if (!match) return;
+  const years = [Number(match[2]), ...(match[3].match(/20\d{2}/g) ?? []).map(Number)];
+  const candidate = Number(year);
+  const range = years.length === 2 && (/^(between|from)$/i.test(match[1]) || /to|through|[-–—]/i.test(match[3]));
+  const eligible = /^by$/i.test(match[1]) ? candidate <= years[0]
+    : range ? candidate >= years[0] && candidate <= years[1] : years.includes(candidate);
+  return {
+    kind: "requirement", requirement: match[0], detail: year || "No graduation year",
+    status: !/^\d{4}$/.test(year) ? "Unverified" : eligible ? "Satisfied" : "Not satisfied",
+  };
+}
+
+function activeDegree(entry: string, year: number) {
+  if (/pursuing|expected|present|ongoing|currently|in progress/i.test(entry)) return true;
+  const range = entry.match(/\b((?:19|20)\d{2})\s*(?:[-–—]|to)\s*((?:19|20)\d{2})\b/i);
+  return Boolean(range && Number(range[1]) <= year && year < Number(range[2]));
+}
+
 const monthNames = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
-function experienceDuration(entries: string[]) {
+function experienceDuration(entries: string[], currentMonth: number) {
   const ranges: [number, number][] = [];
   let longest = 0;
   let allDated = true;
   for (const entry of entries) {
-    const range = entry.match(/\b([a-z]{3,9})\s+((?:19|20)\d\d)\s*[-–—]\s*([a-z]{3,9})\s+((?:19|20)\d\d)\b/i);
+    const range = entry.match(/\b([a-z]{3,9})\s+((?:19|20)\d\d)\s*(?:[-–—]|to)\s*(?:([a-z]{3,9})\s+((?:19|20)\d\d)|present|current|now|ongoing)\b/i);
     if (range) {
       const from = monthNames.indexOf(range[1].slice(0,3).toLowerCase());
-      const to = monthNames.indexOf(range[3].slice(0,3).toLowerCase());
-      const start = Number(range[2])*12 + from, end = Number(range[4])*12 + to;
-      if (from >= 0 && to >= 0 && end > start) {
+      const start = Number(range[2])*12 + from;
+      const to = range[3] ? monthNames.indexOf(range[3].slice(0,3).toLowerCase()) : 0;
+      const end = range[4] ? Math.min(currentMonth, Number(range[4])*12 + to) : currentMonth;
+      if (from >= 0 && to >= 0 && end >= start) {
         ranges.push([start, end]);
         continue;
       }
     }
     allDated = false;
-    const duration = entry.match(/\b(\d{1,3}(?:\.\d+)?)\s*[- ]?(years?|yrs?|months?|mos?)\b/i);
-    if (duration) longest = Math.max(longest, Number(duration[1]) * (/^y/i.test(duration[2]) ? 12 : 1));
+    const duration = entry.match(statedDuration);
+    if (duration) longest = Math.max(longest, asMonths(duration));
   }
   let covered = 0, lastEnd = 0;
   for (const [start,end] of ranges.sort((a,b)=>a[0]-b[0])) {
@@ -91,31 +127,31 @@ export function assessEligibility(profile:CareerProfile,job:Job,matched:string[]
   });
   const clauses = eligibilityClauses(job.description);
   const text = clauses.join("\n");
-  const years=text.match(/(\d+(?:\.\d+)?)\+?\s*(years?|months?|yrs?)\s+(?:of\s+)?(?:(?:professional|relevant|full.time|work|industry|prior)\s+)*experience/i);
+  const now = new Date();
+  const year = now.getUTCFullYear();
+  const years = text.match(minimumPattern);
   if(years){
-    const minimum=Number(years[1])*(/^m/i.test(years[2])?1:12);
+    const minimum = asMonths(years);
     const entries=profile.experience.filter(item=>!/\bintern(?:ship)?\b/i.test(item) || /internships? (?:count|accepted)/i.test(text));
-    const duration = experienceDuration(entries);
+    const duration = experienceDuration(entries, year * 12 + now.getUTCMonth());
     const insufficient = profile.experience.some(entry=>entry.trim()) && duration.conclusive;
     checks.push({kind:"experience",requirement:years[0],status:duration.months>=minimum?"Satisfied":insufficient?"Not satisfied":"Unverified",
-      detail:`Documented qualifying experience · ${duration.months} months. Overlapping dates count once. Undated durations are not added together.`});
+      detail:`Documented qualifying experience · ${duration.months} months (minimum ${minimum} months). Overlapping dates count once. Undated durations are not added together.`});
   }
   const degreeText = clauses.filter(line=>degrees.some(([,pattern])=>pattern.test(line))).join(" ");
   const requested=degrees.filter(([,pattern])=>pattern.test(degreeText));
   if(requested.length){
     const entries=profile.education.split(/\n/).filter(entry=>requested.some(([,pattern])=>pattern.test(entry)));
     const acceptsStudents=/currently (?:pursuing|enrolled)|pursuing|undergraduates?|working toward/i.test(degreeText);
-    const ongoing=/pursuing|expected|present|ongoing|currently|in progress/i;
-    const complete=entries.some(entry=>!ongoing.test(entry) && /graduated|completed|awarded|earned/i.test(entry));
-    const studying=entries.some(entry=>ongoing.test(entry));
+    const complete=entries.some(entry=>!activeDegree(entry, year) && /graduated|completed|awarded|earned/i.test(entry));
+    const studying=entries.some(entry=>activeDegree(entry, year));
     const completionRequired=/complet(?:ed|ion)|graduated|earned|awarded/i.test(degreeText);
     checks.push({kind:"degree",requirement:requested.map(([name])=>name).join(" or ")+(completionRequired?" (completed)":""),
       status:!entries.length?"Unverified":studying && !complete ? acceptsStudents?"Satisfied":"In progress":
         completionRequired && !complete?"Unverified":"Satisfied",detail:entries.join(" / ") || "Degree not confirmed"});
   }
-  const graduation=text.match(/(?:class of|graduat(?:ion(?: year)?|ing|e)(?: in| by)?|batch of)[: ]+(20\d\d)/i);
-  if(graduation) checks.push({kind:"requirement",requirement:graduation[0],detail:profile.graduationYear || "No graduation year",
-    status:!profile.graduationYear?"Unverified":( / by /i.test(graduation[0]) ? profile.graduationYear<=graduation[1] : profile.graduationYear===graduation[1])?"Satisfied":"Not satisfied"});
+  const graduation = graduationCheck(text, profile.graduationYear);
+  if (graduation) checks.push(graduation);
   const fields=degreeText.match(/\b(?:computer science|information technology|electrical engineering|computer engineering|mathematics|physics)\b/gi);
   if(fields && requested.length) checks.push({kind:"requirement",requirement:fields.join(" or "),status:fields.some(field=>profile.education.toLowerCase().includes(field.toLowerCase()))?"Satisfied":"Unverified",detail:"Academic discipline"});
   if(/work authori[sz]ation|authori[sz]ed to work|right to work/i.test(text)) checks.push({kind:"requirement",requirement:"Work authorization",status:"Unverified",detail:"Requires personal confirmation"});

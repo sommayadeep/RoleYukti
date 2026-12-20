@@ -16,7 +16,7 @@ export function recognizedSkills(text:string){
   return [...new Set(mentions(text).map(hit=>hit.skill))];
 }
 function classify(text:string){
-  if (/\b(not (?:strictly )?(?:required|mandatory|essential|necessary|needed)|no (?:prior )?(?:experience|knowledge|exposure)|optional|not needed|need not)\b/i.test(text)) return "optional";
+  if (/\b(not (?:strictly )?(?:required|mandatory|essential|necessary|needed)|no need (?:for|to)|no (?:prior )?(?:experience|knowledge|exposure)|optional|not needed|need not)\b/i.test(text)) return "optional";
   if (/\b(preferred|nice[- ]to[- ]have|bonus|desirable|preferably|added advantage|a plus)\b/i.test(text)) return "preferred";
   if (/\b(required|must|mandatory|minimum|essential|proficiency|expertise|strong knowledge)\b/i.test(text)) return "mandatory";
   return "";
@@ -41,7 +41,7 @@ export function extractRequirements(text:string){
     });
     // A trailing qualifier applies to adjacent coordinated skills in this clause.
     for(let i=hits.length-2;i>=0;i--){
-      if(!labels[i] && /^\s+(and|or)\s+$/i.test(line.slice(hits[i].end,hits[i+1].start))) labels[i]=labels[i+1];
+      if(!labels[i] && /^\s+(and|(?:and\s*\/\s*)?or)\s+$/i.test(line.slice(hits[i].end,hits[i+1].start))) labels[i]=labels[i+1];
     }
     for(const [i,hit] of hits.entries()){
       const level=labels[i] || common || heading;
@@ -163,7 +163,7 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
 
   return {
     eligibility,
-    engine: "3.1",
+    engine: "3.2",
     confidence: !available || requirements.length < 3 || !matched.length ? "Low" : "Moderate",
     confidenceReason: !available ? "Candidate evidence is incomplete." : requirements.length<3 ? "Few explicit technical requirements." : !matched.length ? "No direct skill matches." : "Direct evidence is available. Review eligibility separately.",
     inferred, transferable, reasons,
