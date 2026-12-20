@@ -192,3 +192,43 @@ test("declared skills alone do not verify supporting technologies",()=>{
  const result=calculateMatch({...empty,skills:["Supabase"]},[],job("PostgreSQL required"));
  assert.deepEqual(result.matched,[]);assert.match(result.reasons[0],/Related evidence/);
 });
+
+test("an accepted technology alternative earns coverage without claiming the other",()=>{
+  const result=calculateMatch({...empty,skills:["Python"]},[],job("Java or Python required"));
+  assert.equal(result.score,100);
+  assert.deepEqual(result.matched,["Python"]);
+  assert.deepEqual(result.missing,[]);
+  assert.deepEqual(result.eligibilityFlags,[]);
+  assert.equal(result.eligibility[0].requirement,"Java or Python");
+  assert.equal(calculateMatch(empty,[],job("Java or Python required")).eligibilityFlags.length,1);
+});
+
+test("coordinated preferred skills stay separate from mandatory skills",()=>{
+  const result=extract("Python required, Java and Redis preferred");
+  assert.deepEqual(result.mandatory,["Python"]);
+  assert.deepEqual(result.preferred,["Java","Redis"]);
+});
+
+test("unrelated study cannot waive a completed degree",()=>{
+  const result=calculateMatch({...empty,education:"Pursuing B.Tech 2028"},[],
+    job("Completed bachelor's degree required. Pursuing a certification is encouraged."));
+  assert.equal(result.eligibility[0].status,"In progress");
+  assert.equal(result.score,0);
+});
+
+test("preferred qualifications do not become eligibility gates",()=>{
+  const result=calculateMatch({...empty,skills:["Python"]},[],job(
+    "Preferred qualifications\n8 years of experience\nPMP\nBachelor's degree\nMinimum qualifications\nPython required"
+  ));
+  assert.deepEqual(result.eligibility.map(item=>item.requirement),["Python"]);
+  assert.equal(result.score,100);
+});
+
+test("sum qualifying employment intervals without double counting overlap",()=>{
+  const role=job("8 years of experience required");
+  const assess=experience=>calculateMatch({...empty,experience},[],role).eligibility[0].status;
+  assert.equal(assess(["Jan 2020 - Jan 2024","Jan 2016 - Jan 2020"]),"Satisfied");
+  assert.equal(assess(["Jan 2016 - Jan 2021","Jan 2019 - Jan 2023"]),"Not satisfied");
+  assert.equal(assess(["Jan 2016 - Jan 2020","Intern Jan 2020 - Jan 2024"]),"Not satisfied");
+  assert.equal(assess(["Jan 2016 - Jan 2020","Jan 2020 - Present"]),"Unverified");
+});

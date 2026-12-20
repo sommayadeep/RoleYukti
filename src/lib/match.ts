@@ -1,4 +1,4 @@
-import { assessEligibility } from "./eligibility.ts";
+import { assessEligibility, requirementGroups } from "./eligibility.ts";
 import { evidenceFor } from "./evidence.ts";
 import { selectResumeProjects } from "./project-selection.ts";
 import type { CareerProfile, Job, Match, Repository } from "./store";
@@ -6,7 +6,7 @@ import { related, mentions, matchesSkill, competencies, completedText } from "./
 
 export const weights={technical:0.30,projects:0.30,competencies:0.15,experience:0.10,preferred:0.05,education:0.05,domain:0.05};
 
-function scoreCoverage(requirements: string[], evidence: (requirement: string) => boolean) {
+function scoreCoverage<T>(requirements: T[], evidence: (requirement: T) => boolean) {
   return requirements.length
     ? Math.round((requirements.filter(evidence).length / requirements.length) * 100)
     : null;
@@ -34,10 +34,17 @@ export function extractRequirements(text:string){
       continue;
     }
     const common=hits.length>1 && !hits.slice(0,-1).some((a,j)=>classify(line.slice(a.end,hits[j+1].start))) ? classify(line) : "";
+    const labels = hits.map((hit,i)=>{
+      const prefix=line.slice(hits[i-1]?.end ?? 0,hit.start).split(/,|\b(?:and|or|but|while)\b/i).at(-1)!;
+      const suffix=line.slice(hit.end,hits[i+1]?.start).split(/,|\b(?:and|or|but|while)\b/i)[0];
+      return classify(prefix+" "+suffix);
+    });
+    // A trailing qualifier applies to adjacent coordinated skills in this clause.
+    for(let i=hits.length-2;i>=0;i--){
+      if(!labels[i] && /^\s+(and|or)\s+$/i.test(line.slice(hits[i].end,hits[i+1].start))) labels[i]=labels[i+1];
+    }
     for(const [i,hit] of hits.entries()){
-      const before=line.slice(hits[i-1]?.end ?? 0,hit.start).split(/,|\b(?:and|or|but|while)\b/i).at(-1)!;
-      const after=line.slice(hit.end,hits[i+1]?.start).split(/,|\b(?:and|or|but|while)\b/i)[0];
-      const level=classify(before+" "+after) || common || heading;
+      const level=labels[i] || common || heading;
       const prior=levels.get(hit.skill);
       if(!prior || level==="mandatory" || (level==="preferred" && prior==="optional")) levels.set(hit.skill,level);
     }
@@ -81,7 +88,10 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
     matchesSkill(experienceEvidence, requirement) ||
     directSkills.has(requirement)
   );
-  const missing = requirements.filter((requirement) => !matched.includes(requirement));
+  const requiredGroups = requirementGroups(job.description,required);
+  const preferredGroups = requirementGroups(job.description,job.preferred);
+  const supported = (group:string[]) => group.some(skill=>matched.includes(skill));
+  const missing = [...requiredGroups,...preferredGroups].filter(group=>!supported(group)).map(group=>group.join(" or "));
   const sources = [profileEvidence, experienceEvidence, ...repositoryEvidenceByRepo];
   const available = sources.some(source => source.trim()) || repositories.some(repo=>repo.description.trim());
   const projectTexts = evidence.map(item=>item.context);
@@ -89,7 +99,7 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
   const contextualSignals = evidence.map(item=>item.contextSignals);
   const signals = new Set([...competencies(profileEvidence + " " + experienceEvidence), ...contextualSignals.flat()]);
   const transferable = inferred.filter(item => signals.has(item));
-  const technicalScore = scoreCoverage(required, skill => matched.includes(skill));
+  const technicalScore = scoreCoverage(requiredGroups,supported);
   const eligibility = assessEligibility(profile,job,matched);
   const experience = eligibility.find(item=>item.kind==="experience");
   const education = eligibility.find(item=>item.kind==="degree");
@@ -118,12 +128,12 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
     return skill + " — " + source + (path ? " · "+path : "") + (sources[index].toLowerCase().includes(skill.toLowerCase()) ? "" : " (alias)");
   });
   const explanations: Record<string,string>={
-    "Technical skills": required.filter(skill=>matched.includes(skill)).length+" of "+required.length+" non-preferred skills supported.",
+    "Technical skills": requiredGroups.filter(supported).length+" of "+requiredGroups.length+" non-preferred skills supported.",
     "Relevant projects": "Direct competency evidence receives full credit. Description-only signals receive one quarter. "+repositories.filter((_,i)=>contextualSignals[i].some(item=>inferred.includes(item))).map(repo=>repo.name).join(", "),
     Competencies: "Profile and experience signals · "+inferred.filter(item=>independent.includes(item)).join(", "),
     Experience: experience?.detail ?? "No minimum duration specified.",
     Education: education?.detail ?? "No degree level specified.",
-    "Preferred skills": job.preferred.filter(skill=>matched.includes(skill)).length+" of "+job.preferred.length+" preferred skills supported.",
+    "Preferred skills": preferredGroups.filter(supported).length+" of "+preferredGroups.length+" preferred skills supported.",
     Domain: "Domain groups recognized · "+domainScores.length,
   };
   const categoryScores = [
@@ -131,7 +141,7 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
     { label: "Relevant projects", score: projectScore, weight: weights.projects },
     { label: "Competencies", score: available ? competencyScore : null, weight: weights.competencies },
     { label: "Experience", score: experienceScore, weight: weights.experience },
-    { label: "Preferred skills", score: scoreCoverage(job.preferred, skill => matched.includes(skill)), weight: weights.preferred },
+    { label: "Preferred skills", score: scoreCoverage(preferredGroups,supported), weight: weights.preferred },
     { label: "Education", score: educationScore, weight: weights.education },
     { label: "Domain", score: domainScores.length && (available || projectScore !== null)
       ? Math.round(100 * domainScores.filter(pattern => pattern.test([...sources, ...projectTexts].join(" "))).length / domainScores.length) : null, weight: weights.domain },
@@ -153,7 +163,7 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
 
   return {
     eligibility,
-    engine: "3.0",
+    engine: "3.1",
     confidence: !available || requirements.length < 3 || !matched.length ? "Low" : "Moderate",
     confidenceReason: !available ? "Candidate evidence is incomplete." : requirements.length<3 ? "Few explicit technical requirements." : !matched.length ? "No direct skill matches." : "Direct evidence is available. Review eligibility separately.",
     inferred, transferable, reasons,
