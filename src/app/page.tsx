@@ -475,14 +475,15 @@ export default function Home() {
   ] as const;
   const groups = useMemo(() => groupPostings(jobs), [jobs]);
   const navigation = useGlassNavigation((index) => setTab(nav[index][0]));
-  if (authStatus !== "signed-in") {
-    return <AuthGate configured={isSupabaseConfigured()} checking={authStatus === "loading"} />;
+  if (authStatus === "signed-out") {
+    return <AuthGate configured={isSupabaseConfigured()} checking={false} />;
   }
-
-  if (!ready) return <main className="workspace-loading" role="status">
-    {notice ? <>{notice} <button onClick={() => location.reload()}>Retry</button></> :
-      <>Loading your workspace…<div aria-hidden="true" /></>}
-  </main>;
+  if (authStatus === "loading" || !ready) {
+    if (notice) return <main className="workspace-error" role="alert">
+      {notice} <button className="secondary" onClick={() => location.reload()}>Retry</button>
+    </main>;
+    return <WorkspaceSkeleton />;
+  }
 
   const nextStep = !profile.skills.length
     ? { text: "Add your skills or import a resume to start matching roles.", action: "Complete profile", tab: "Career Profile" }
@@ -990,4 +991,44 @@ function Field({ label, value, onChange, secret }: { label: string; value: strin
 function EmptyState({ text }: { text: string }) { return <div className="empty-state"><div className="empty-icon"><Plus size={18}/></div><p>{text}</p></div>; }
 function JobRow({ job, match, onOpen }: { job: Job; match?: Match; onOpen: () => void }) {
   return <button className="job-row" onClick={onOpen}><div><strong>{job.title}</strong><span>{job.company} · {job.location}</span></div>{match ? <div className="match-badge">{match.score === null ? "not assessed" : `${match.score}%`}</div> : null}<ChevronRight size={16}/></button>;
+}
+
+function WorkspaceSkeleton() {
+  return (
+    <main className="app-shell workspace-skeleton" role="status">
+      <span className="sr-only">Loading your workspace…</span>
+      <aside className="sidebar" aria-hidden="true">
+        <div className="brand"><i style={{ width: "85%", height: 30 }} /></div>
+        {Array.from({ length: 6 }, (_, index) => (
+          <div className="skeleton-row" key={index}>
+            <i className="skeleton-icon" /><i style={{ width: index % 2 ? "65%" : "50%" }} />
+          </div>
+        ))}
+      </aside>
+      <section className="content" aria-hidden="true">
+        <div className="topbar"><i style={{ width: 140, height: 26 }} /><i className="skeleton-icon" /></div>
+        <div className="page-stack">
+          <div className="workspace-welcome">
+            <i style={{ width: "58%", height: "clamp(32px, 4vw, 54px)" }} />
+            <i style={{ width: "72%" }} />
+            <i style={{ width: "38%", height: 38, borderRadius: 24 }} />
+          </div>
+          <div className="metric-grid">
+            {[1, 2, 3, 4].map(item => <div className="metric-card" key={item}>
+              <i style={{ width: "65%" }} /><i style={{ width: "32%", height: 30 }} /><i style={{ width: "78%" }} />
+            </div>)}
+          </div>
+          <div className="two-column">
+            {[1, 2].map(panel => <div className="panel" key={panel}>
+              <i style={{ width: "40%", height: 18, marginBottom: 14 }} />
+              {[1, 2, 3, 4].map(row => <div className="skeleton-row" key={row}>
+                <i className="skeleton-icon" />
+                <div style={{ flex: 1 }}><i style={{ width: row % 2 ? "76%" : "58%" }} /><i style={{ width: "40%" }} /></div>
+              </div>)}
+            </div>)}
+          </div>
+        </div>
+      </section>
+    </main>
+  );
 }

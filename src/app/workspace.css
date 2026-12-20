@@ -205,17 +205,48 @@ a.compact-row:hover { color: #305da6 }
 .compact-row .resume-projects summary { color: #36598e }
 .resume-projects p { margin: 4px 0 10px; font-size: 13px }
 
-.workspace-loading {
+.workspace-error {
   max-width: 60rem;
   margin: 12vh auto;
   padding: 2rem;
   color: #263442;
 }
-.workspace-loading div {
-  margin-top: 1.5rem;
-  height: 12rem;
-  border-radius: .75rem;
-  background: linear-gradient(#eef1f4 40%, transparent 40% 48%, #eef1f4 48%);
+.workspace-skeleton i {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  height: 12px;
+  border-radius: 7px;
+  background: #dce5f2;
+}
+.workspace-skeleton i + i { margin-top: 10px }
+.workspace-skeleton .workspace-welcome {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  background: #f5f8fd;
+}
+.workspace-skeleton .skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+}
+.workspace-skeleton .sidebar .skeleton-row { min-height: 46px }
+.workspace-skeleton .skeleton-row > i { margin: 0 }
+.workspace-skeleton .skeleton-icon { flex: none; width: 30px; height: 30px; border-radius: 50% }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-skeleton i::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(105deg, transparent 15%, #ffffffa6 50%, transparent 85%);
+    animation: workspace-shimmer 1.6s ease-in-out infinite;
+  }
+}
+@keyframes workspace-shimmer {
+  from { transform: translateX(-100%) }
+  to { transform: translateX(100%) }
 }
 :focus-visible { outline: 3px solid #216599; outline-offset: 3px; }
 #resume-choices fieldset {
@@ -229,3 +260,24 @@ a.compact-row:hover { color: #305da6 }
 }
 #resume-choices label { overflow-wrap: anywhere; }
 #resume-choices input { width: auto; height: auto; }
+.workspace-skeleton > .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 900px) {
+  .workspace-skeleton .sidebar .skeleton-row { justify-content: center }
+  .workspace-skeleton .sidebar .skeleton-row i + i { display: none }
+}
+@media (max-width: 600px) {
+  .workspace-skeleton .sidebar {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+  }
+  .workspace-skeleton .sidebar .brand { display: none }
+  .workspace-skeleton .sidebar .skeleton-icon { width: 22px; height: 22px }
+}
