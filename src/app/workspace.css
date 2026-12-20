@@ -204,3 +204,28 @@ a.compact-row:hover { color: #305da6 }
 .compact-workspace .primary:disabled { opacity: .58; box-shadow: none }
 .compact-row .resume-projects summary { color: #36598e }
 .resume-projects p { margin: 4px 0 10px; font-size: 13px }
+
+.workspace-loading {
+  max-width: 60rem;
+  margin: 12vh auto;
+  padding: 2rem;
+  color: #263442;
+}
+.workspace-loading div {
+  margin-top: 1.5rem;
+  height: 12rem;
+  border-radius: .75rem;
+  background: linear-gradient(#eef1f4 40%, transparent 40% 48%, #eef1f4 48%);
+}
+:focus-visible { outline: 3px solid #216599; outline-offset: 3px; }
+#resume-choices fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .6rem;
+  margin-top: 1rem;
+  border: 1px solid #d7dfe7;
+  padding: 1rem;
+  min-width: 0;
+}
+#resume-choices label { overflow-wrap: anywhere; }
+#resume-choices input { width: auto; height: auto; }

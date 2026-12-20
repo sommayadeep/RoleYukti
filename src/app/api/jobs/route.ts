@@ -1,6 +1,7 @@
+import { samePosting } from "@/lib/posting";
 import { NextRequest } from "next/server";
 import { readData } from "@/lib/store";
-import { calculateMatch, extractRequirements } from "@/lib/match";
+import { reanalyseJob, calculateMatch, extractRequirements } from "@/lib/match";
 import { isJobCreateBody, readJsonBody } from "@/lib/api-validation";
 import { getAuthenticatedClient, privateJson } from "@/lib/supabase/server";
 import { commitWorkspace, readWorkspaceForMutation, versionedJson } from "@/lib/workspace-version";
@@ -9,11 +10,12 @@ export async function GET() {
   const auth = await getAuthenticatedClient();
   if ("response" in auth) return auth.response;
   const data = await readData(auth.supabase, auth.userId);
-  const matches = Object.fromEntries(data.jobs.map((job) => [
+  const jobs = data.jobs.map(reanalyseJob);
+  const matches = Object.fromEntries(jobs.map((job) => [
     job.id,
     calculateMatch(data.profile, data.repositories, job),
   ]));
-  return privateJson({ jobs: data.jobs, matches });
+  return privateJson({ jobs, matches });
 }
 
 export async function POST(request: NextRequest) {
@@ -40,7 +42,12 @@ export async function POST(request: NextRequest) {
     createdAt: new Date().toISOString(),
   };
   const data = versioned.workspace.data;
-  data.jobs.unshift(job);
+  const prior = data.jobs.find((item) => samePosting(item, job));
+  if (prior) {
+    Object.assign(prior, extracted);
+    if (!prior.applyUrl) prior.applyUrl = job.applyUrl;
+    Object.assign(job, prior);
+  } else data.jobs.unshift(job);
   data.matches[job.id] = calculateMatch(data.profile, data.repositories, job);
   const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
   if (!saved.ok) return saved.response;

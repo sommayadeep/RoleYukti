@@ -3,7 +3,7 @@ import path from "path";
 import { parseResumeText } from "@/lib/resume-parser";
 import { getAuthenticatedClient, privateJson } from "@/lib/supabase/server";
 import { readFormBody } from "@/lib/api-validation";
-import { commitWorkspace, readWorkspaceForMutation, versionedJson } from "@/lib/workspace-version";
+import { readWorkspaceForMutation, versionedJson } from "@/lib/workspace-version";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FORM_BYTES = MAX_FILE_BYTES + 128 * 1024;
@@ -102,8 +102,6 @@ export async function POST(request: NextRequest) {
     certifications: Array.from(new Set([...current.certifications, ...(extracted.certifications ?? [])])),
     links: { ...current.links, ...extracted.links },
   };
-  const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
-  if (!saved.ok) return saved.response;
   return versionedJson({
     profile: versioned.workspace.data.profile,
     extracted: {
@@ -113,5 +111,5 @@ export async function POST(request: NextRequest) {
       projects: extracted.projects?.length ?? 0,
       certifications: extracted.certifications?.length ?? 0,
     },
-  }, saved.revision);
+  }, versioned.workspace.revision);
 }

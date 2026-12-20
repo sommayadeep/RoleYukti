@@ -9,12 +9,15 @@ type GitHubRepository = {
   topics: string[];
   stargazers_count: number;
   updated_at: string;
+  default_branch?: string;
   html_url: string;
 };
 
 export class GitHubScanError extends Error {
-  constructor(message: string, readonly status: 429 | 502 = 502) {
+  readonly status: 429 | 502;
+  constructor(message: string, status: 429 | 502 = 502) {
     super(message);
+    this.status = status;
     this.name = "GitHubScanError";
   }
 }
@@ -67,7 +70,11 @@ function githubError(response: Response) {
 async function fetchGitHubJson(url: string, headers: HeadersInit): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetch(url, { headers, cache: "no-store" });
+    for (let attempt = 0; ; attempt++) {
+      response = await fetch(url, { headers, cache: "no-store", signal: AbortSignal.timeout(5000), redirect: "error" });
+      if (response.status < 500 || attempt >= 2) break;
+      await new Promise(resolve => setTimeout(resolve, 200 * 2 ** attempt));
+    }
   } catch {
     throw new GitHubScanError("Could not reach GitHub. Your previous repository data was preserved.");
   }
@@ -136,26 +143,60 @@ async function mapWithLimit<T, R>(
 export async function scanGitHubRepositories(
   username: string,
   token: string | undefined,
-  savedBullets: Map<number, string[]>
+  previous: Map<number, Repository>
 ): Promise<Repository[]> {
   const headers: HeadersInit = {
     Accept: "application/vnd.github+json",
     ...(token?.trim() ? { Authorization: `Bearer ${token.trim()}` } : {}),
   };
   const githubRepositories = await fetchRepositories(username, headers);
-  const languages = await mapWithLimit(githubRepositories, 5, (repo) =>
-    fetchLanguages(repo, headers)
-  );
-  return githubRepositories.map((repo, index) => ({
+  const deadline = Date.now() + 18000;
+  let limited = false;
+  return mapWithLimit(githubRepositories, 4, async repo => {
+    const cached = previous.get(repo.id);
+    if (cached?.analysedAt && !cached.partial && cached.updatedAt === repo.updated_at && cached.url === repo.html_url) return cached;
+    let languages: string[] = [];
+    let partial = false;
+    const evidence: string[] = [];
+    try {
+      if (limited || Date.now() > deadline) throw new GitHubScanError("Rescan to finish indexing.");
+      languages = await fetchLanguages(repo, headers);
+      const base = [repo.owner.login, repo.name].map(encodeURIComponent).join("/");
+      const tree = await fetchGitHubJson(
+        `https://api.github.com/repos/${base}/git/trees/${encodeURIComponent(repo.default_branch || "HEAD")}?recursive=1`, headers);
+      if (!isRecord(tree) || !Array.isArray(tree.tree)) throw new GitHubScanError("Missing tree");
+      partial = Boolean(tree.truncated);
+      for (const file of tree.tree) {
+        if (!isRecord(file) || file.type !== "blob" || typeof file.path !== "string") continue;
+        const path = file.path;
+        if (/(^|\/)(node_modules|vendor|dist)\//.test(path)) continue;
+        if (/(^|\/)(api|routes)\/.*\.(ts|js|py|go)$/i.test(path)) evidence.push("API routes");
+        if (/\.(test|spec)\.|(^|\/)tests?\//i.test(path)) evidence.push("Tests");
+        if (/schema\.prisma$|migrations\/.*\.sql$/i.test(path)) evidence.push("Database schema");
+        if (/(^|\/)Dockerfile$|docker-compose\.ya?ml$/i.test(path)) evidence.push("Docker configuration");
+        if (/^\.github\/workflows\//.test(path)) evidence.push("Automation workflows");
+        if (/^readme\./i.test(path)) evidence.push("README");
+        if (/(^|\/)(package\.json|requirements\.txt|pyproject\.toml|pom\.xml|build\.gradle|Cargo\.toml|go\.mod)$/.test(path)) evidence.push(path.split("/").pop()!);
+      }
+    } catch (error) {
+      if (error instanceof GitHubScanError && error.status === 429) limited = true;
+      partial = true;
+      if (!languages.length && cached) return { ...cached, partial };
+    }
+    return {
+    analysedAt: new Date().toISOString(),
+    evidence: [...new Set(evidence)],
+    partial,
     id: repo.id,
     name: repo.name,
     description: repo.description ?? "",
     language: repo.language,
-    languages: languages[index],
+    languages,
     topics: repo.topics,
     stars: repo.stargazers_count,
     updatedAt: repo.updated_at,
     url: repo.html_url,
-    bullets: savedBullets.get(repo.id) ?? [],
-  }));
+    bullets: cached?.bullets ?? [],
+    };
+  });
 }

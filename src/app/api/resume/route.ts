@@ -1,8 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { NextRequest } from "next/server";
 import { readData } from "@/lib/store";
-import { calculateMatch } from "@/lib/match";
+import { reanalyseJob, calculateMatch } from "@/lib/match";
 import { selectResumeProjects } from "@/lib/project-selection";
-import type { ResumeContent } from "@/lib/resume-latex";
 import { getAuthenticatedClient, privateJson } from "@/lib/supabase/server";
 import { isResumeCreateBody, readJsonBody } from "@/lib/api-validation";
 import { commitWorkspace, readWorkspaceForMutation, versionedJson } from "@/lib/workspace-version";
@@ -29,17 +29,7 @@ export async function GET(request: NextRequest) {
   const versions = jobId
     ? data.resumeVersions.filter((resume) => resume.jobId === jobId)
     : data.resumeVersions;
-  return privateJson(versions.map((resume) => {
-    const job = data.jobs.find((item) => item.id === resume.jobId);
-    const content = resume.content as ResumeContent;
-    return {
-      ...resume,
-      content: {
-        ...content,
-        projects: job ? selectResumeProjects(data.repositories, job, 4, data.jobs) : [],
-      },
-    };
-  }));
+  return privateJson(versions);
 }
 
 export async function POST(request: NextRequest) {
@@ -51,23 +41,28 @@ export async function POST(request: NextRequest) {
   if (!versioned.ok) return versioned.response;
   const { jobId } = parsed.value;
   const data = versioned.workspace.data;
-  const job = data.jobs.find((item) => item.id === jobId);
-  if (!job) return privateJson({ error: "Job not found" }, { status: 404 });
+  const savedJob = data.jobs.find((item) => item.id === jobId);
+  if (!savedJob) return privateJson({ error: "Job not found" }, { status: 404 });
+  const job = reanalyseJob(savedJob);
   const match = calculateMatch(data.profile, data.repositories, job);
   data.matches[jobId] = match;
-  const projects = selectResumeProjects(data.repositories, job, 4, data.jobs);
+  const { repositoryIds, skills } = parsed.value;
+  const repositories = repositoryIds ? data.repositories.filter(repo => repositoryIds.includes(repo.id)) : data.repositories;
+  const projects = selectResumeProjects(repositories, job, 4, Boolean(repositoryIds));
+  const allowed = new Set([...match.matched, ...data.profile.skills]);
+  if ((repositoryIds && projects.length !== repositoryIds.length) || skills?.some(skill => !allowed.has(skill))) {
+    return privateJson({ error: "Choose indexed projects with evidence and saved skills." }, { status: 400 });
+  }
 
   const resume = {
     id: crypto.randomUUID(),
     jobId,
     content: {
       profile: data.profile,
-      title: `${job.title} Resume`,
-      summary: data.profile.summary || `Career profile for ${job.title} focused on ${match?.matched.slice(0, 5).join(", ") || "the selected role"}.`,
-      skills: Array.from(new Set([
-        ...match?.matched ?? [],
-        ...data.profile.skills,
-      ])),
+      title: `${job.title} · ${job.company}`,
+      summary: data.profile.summary,
+      skills: skills ? [...new Set(skills)] : match.matched.slice(0, 14),
+      analysis: match,
       experience: data.profile.experience,
       education: data.profile.education,
       projects,
@@ -78,6 +73,9 @@ export async function POST(request: NextRequest) {
     },
     createdAt: new Date().toISOString(),
   };
+  const previous = data.resumeVersions.find(item => item.jobId === jobId &&
+    isDeepStrictEqual(item.content, resume.content));
+  if (previous) return versionedJson(previous, versioned.workspace.revision);
   data.resumeVersions.unshift(resume);
   const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
   if (!saved.ok) return saved.response;

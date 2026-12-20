@@ -18,6 +18,9 @@ export type CareerProfile = {
 };
 
 export type Repository = {
+  evidence?: string[];
+  analysedAt?: string;
+  partial?: boolean;
   id: number;
   name: string;
   description: string;
@@ -45,6 +48,11 @@ export type Job = {
 };
 
 export type Match = {
+  engine: string;
+  confidence: string;
+  inferred: string[];
+  transferable: string[];
+  reasons: string[];
   jobId: string;
   score: number | null;
   categoryScores: { label: string; score: number | null }[];

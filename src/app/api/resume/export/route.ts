@@ -1,21 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { promises as fs } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { TexEngine, unpackTarGz } from "glyphtex-engine";
-import { selectResumeProjects } from "@/lib/project-selection";
 import { readData } from "@/lib/store";
 import { buildResumeLatex, type ResumeContent } from "@/lib/resume-latex";
 import { getAuthenticatedClient, privateJson, privateResponse } from "@/lib/supabase/server";
 import { isResumeExportBody, readJsonBody } from "@/lib/api-validation";
 
-const require = createRequire(path.join(process.cwd(), "package.json"));
+
 let enginePromise: Promise<TexEngine> | undefined;
 
 async function getEngine() {
   enginePromise ??= (async () => {
-    const wasm = await fs.readFile(require.resolve("glyphtex-engine/wasm"));
-    const bundle = await fs.readFile(require.resolve("glyphtex-engine/bundle"));
+    const wasm = await fs.readFile(path.join(process.cwd(), "node_modules/glyphtex-engine/wasm/tectonic_wasm.wasm"));
+    const bundle = await fs.readFile(path.join(process.cwd(), "node_modules/glyphtex-engine/wasm/tectonic-bundle.tar.gz"));
     const engine = await TexEngine.load(wasm);
     engine.addFiles(await unpackTarGz(bundle));
     return engine;
@@ -81,12 +79,7 @@ export async function POST(request: NextRequest) {
   const data = await readData(auth.supabase, auth.userId);
   const resume = data.resumeVersions.find((item) => item.id === resumeId);
   if (!resume) return privateJson({ error: "Resume not found" }, { status: 404 });
-  const storedContent = resume.content as ResumeContent;
-  const job = data.jobs.find((item) => item.id === resume.jobId);
-  const content: ResumeContent = {
-    ...storedContent,
-    projects: job ? selectResumeProjects(data.repositories, job, 4, data.jobs) : [],
-  };
+  const content = resume.content as ResumeContent;
   const source = buildResumeLatex(content);
   const filename = (content.profile.name || "roleyukti-resume")
     .normalize("NFKD")
@@ -106,7 +99,6 @@ export async function POST(request: NextRequest) {
     const engine = await getEngine();
     let output = compile(engine, source);
     if (!output.pdf) {
-      console.error("LaTeX resume compilation failed", output.result.diagnostics);
       return privateJson({ error: "LaTeX could not compile this resume. Review the profile text and try again." }, { status: 422 });
     }
 
@@ -114,7 +106,6 @@ export async function POST(request: NextRequest) {
     if (pages > 1) {
       output = compile(engine, buildResumeLatex(content, true));
       if (!output.pdf) {
-        console.error("Compact LaTeX resume compilation failed", output.result.diagnostics);
         return privateJson({ error: "The resume content could not be fitted onto one page." }, { status: 422 });
       }
       pages = await getPageCount(output.pdf);
@@ -136,9 +127,7 @@ export async function POST(request: NextRequest) {
         "Content-Disposition": `attachment; filename="${filename}.pdf"`,
       },
     }));
-  } catch (error) {
-    console.error("Resume PDF export failed", error);
-    const message = error instanceof Error ? error.message : "Unknown LaTeX compiler error";
-    return privateJson({ error: `LaTeX PDF export failed: ${message}` }, { status: 500 });
+  } catch {
+    return privateJson({ error: "PDF export failed. Retry or download the LaTeX source." }, { status: 500 });
   }
 }

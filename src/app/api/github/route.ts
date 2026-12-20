@@ -25,11 +25,11 @@ export async function POST(request: NextRequest) {
   if (!versioned.ok) return versioned.response;
 
   const { username, token } = parsed.value;
-  const savedBullets = new Map(
-    versioned.workspace.data.repositories.map((repo) => [repo.id, repo.bullets])
+  const previous = new Map(
+    versioned.workspace.data.repositories.map((repo) => [repo.id, repo])
   );
   try {
-    const repositories = await scanGitHubRepositories(username, token, savedBullets);
+    const repositories = await scanGitHubRepositories(username, token, previous);
     versioned.workspace.data.repositories = repositories;
     versioned.workspace.data.profile.links.github = `https://github.com/${username}`;
     const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);

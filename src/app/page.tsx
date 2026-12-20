@@ -3,7 +3,9 @@
 import "./icon-motion.css";
 import { ActionIcon } from "./action-icon";
 import { useGlassNavigation } from "./use-glass-navigation";
-import { recognizedSkills } from "@/lib/match";
+import { groupPostings } from "@/lib/posting";
+import { competencies } from "@/lib/skill-matcher";
+import { extractRequirements } from "@/lib/match";
 import Image from "next/image";
 import { Fragment, useCallback, useDeferredValue, useMemo, useEffect, useRef, useState } from "react";
 import {
@@ -21,10 +23,10 @@ type Profile = {
   links: { github: string; linkedin: string; portfolio: string };
 };
 type Job = { id: string; title: string; company: string; location: string; workType: string; description: string; requirements: string[]; mandatory: string[]; preferred: string[]; applyUrl: string };
-type Match = { jobId: string; score: number | null; matched: string[]; missing: string[]; relevantProjects: string[]; eligibilityFlags: string[]; categoryScores: { label: string; score: number | null }[] };
-type Repo = { id: number; name: string; description: string; language: string | null; languages: string[]; stars: number; url: string; topics: string[] };
-type Application = { id: string; jobId: string; status: string; notes: string; resumeVersion: string | null };
-type Resume = { id: string; jobId: string; content: { title: string; summary: string; skills: string[]; missingRequirements: string[]; projects: { name: string; skills?: string[]; description: string; url: string }[] }; createdAt: string };
+type Match = { confidence: string; inferred: string[]; transferable: string[]; reasons: string[]; jobId: string; score: number | null; matched: string[]; missing: string[]; relevantProjects: string[]; eligibilityFlags: string[]; categoryScores: { label: string; score: number | null }[] };
+type Repo = { evidence?: string[]; partial?: boolean; id: number; name: string; description: string; language: string | null; languages: string[]; stars: number; url: string; topics: string[] };
+type Application = { appliedAt?: string | null; id: string; jobId: string; status: string; notes: string; resumeVersion: string | null };
+type Resume = { id: string; jobId: string; content: { title: string; summary: string; skills: string[]; missingRequirements: string[]; projects: { name: string; relevancePoints?: number; coverage?: string[]; evidence?: string[]; skills?: string[]; description: string; url: string }[] }; createdAt: string };
 
 const emptyProfile: Profile = {
   name: "", email: "", phone: "", location: "", headline: "", summary: "", education: "",
@@ -99,7 +101,9 @@ export default function Home() {
   const [preview, setPreview] = useState<{ resumeId: string; title: string; url: string } | null>(null);
   const [previewingResumeId, setPreviewingResumeId] = useState("");
 
+  const [ready, setReady] = useState(false);
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const owner = authenticatedUserId.current;
     const response = await fetch("/api/workspace", { signal });
     if (!response.ok) {
       if (response.status === 401) throw new Error("Your session expired. Please sign in again.");
@@ -109,6 +113,9 @@ export default function Home() {
     const workspace = await response.json();
     const version = response.headers.get("X-Workspace-Version");
     if (!version) throw new Error("The server did not return a workspace version. Reload and try again.");
+    if (owner !== authenticatedUserId.current) return;
+    setReady(true);
+    setGithubUser((workspace.profile?.links?.github || workspace.repositories?.[0]?.url || "").match(/^https?:\/\/(?:www\.)?github\.com\/([\w-]+)/i)?.[1] ?? "");
     workspaceVersion.current = version;
     setProfile(normalizeProfile(workspace.profile ?? {}));
     setRepos(workspace.repositories ?? []);
@@ -126,6 +133,10 @@ export default function Home() {
     setApplications([]);
     setResumes([]);
     setSelectedJob("");
+    setJobForm({ title: "", company: "", location: "", workType: "Not specified", applyUrl: "", description: "" });
+    setReady(false);
+    setNotice("");
+    setGithubUser("");
     setGithubToken("");
     setPreview(null);
   }, []);
@@ -196,13 +207,17 @@ export default function Home() {
       const response = await fetch("/api/profile", {
         method: "PUT",
         headers,
-        body: JSON.stringify(profile),
+        body: JSON.stringify({
+          ...profile,
+          ...Object.fromEntries((["skills","experience","projects","certifications"] as const).map(key =>
+            [key, [...new Set(profile[key].map(value => value.trim()).filter(Boolean))]])),
+        }),
       });
       if (!response.ok) {
         setNotice(await responseError(response, "Could not save your profile. Please try again."));
         return;
       }
-      if (updateWorkspaceVersion(response)) setNotice("Career profile saved");
+      if (updateWorkspaceVersion(response)) { await refresh(); setNotice("Career profile saved"); }
     } catch {
       setNotice("Could not save your profile. Check your connection and try again.");
     }
@@ -235,7 +250,8 @@ export default function Home() {
         setNotice(mutationError(res.status, data.error, "Resume upload failed"));
         return;
       }
-      if (data.profile) setProfile(normalizeProfile(data.profile));
+      if (!data.profile || !confirm("Load imported values into the profile editor? This replaces unsaved edits. Review the fields and click Save to persist them.")) return;
+      setProfile(normalizeProfile(data.profile));
       const imported = data.extracted;
       setNotice(imported
         ? `Imported ${imported.skills} skills, ${imported.experience} experience entries, ${imported.projects} projects, ${imported.certifications} certifications. Review your profile.`
@@ -276,7 +292,9 @@ export default function Home() {
         ...current,
         links: { ...current.links, github: `https://github.com/${githubUser.trim()}` },
       }));
-      setNotice(`${data.length} repositories analysed`);
+      setGithubToken("");
+      await refresh();
+      setNotice(`${data.length} repositories indexed · ${data.filter(repo => repo.partial).length} incomplete. Rescan to retry incomplete records.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not scan GitHub repositories.");
     }
@@ -336,6 +354,14 @@ export default function Home() {
   }
 
   async function generateResume() {
+    const editor = document.querySelector<HTMLFormElement>("#resume-choices");
+    const choices = editor ? new FormData(editor) : undefined;
+    const repositoryIds = choices?.getAll("repo").map(Number);
+    const skills = choices?.getAll("skill");
+    if ((repositoryIds?.length ?? 0) > 4 || (skills?.length ?? 0) > 24) {
+      setNotice("Select up to four projects and 24 skills.");
+      return;
+    }
     if (!selectedJob) return;
     const headers = getWorkspaceHeaders();
     if (!headers) return;
@@ -343,7 +369,7 @@ export default function Home() {
     const res = await fetch("/api/resume", {
       method: "POST",
       headers,
-      body: JSON.stringify({ jobId: selectedJob }),
+      body: JSON.stringify({ jobId: selectedJob, repositoryIds, skills }),
     });
     if (!res.ok) {
       setNotice(await responseError(res, "Could not generate resume"));
@@ -351,7 +377,7 @@ export default function Home() {
     }
     if (!updateWorkspaceVersion(res)) return;
     const resume = await res.json();
-    setResumes((current) => [resume, ...current]);
+    setResumes((current) => [resume, ...current.filter(item => item.id !== resume.id)]);
     setTab("Resume Studio");
     setNotice("Resume ready. Preview to download.");
   }
@@ -398,6 +424,10 @@ export default function Home() {
   }
 
   async function saveApplication(jobId: string) {
+    if (applications.some(item => item.jobId === jobId)) {
+      setNotice("This opportunity is already tracked.");
+      return;
+    }
     const headers = getWorkspaceHeaders();
     if (!headers) return;
     const response = await fetch("/api/applications", {
@@ -414,13 +444,17 @@ export default function Home() {
     setNotice("Application saved");
   }
 
-  async function updateApplication(application: Application, status: string) {
+  async function updateApplication(application: Application, status: string, details?: FormData) {
     const headers = getWorkspaceHeaders();
     if (!headers) return;
     const response = await fetch("/api/applications", {
       method: "POST",
       headers,
-      body: JSON.stringify({ jobId: application.jobId, status }),
+      body: JSON.stringify({ jobId: application.jobId, status, ...(details && {
+        notes: details.get("notes"),
+        resumeVersion: details.get("resumeVersion") || null,
+        appliedAt: details.get("date") ? details.get("date") + "T00:00:00Z" : null,
+      }) }),
     });
     if (!response.ok) {
       setNotice(await responseError(response, "Could not update this application."));
@@ -439,10 +473,16 @@ export default function Home() {
     ["Dashboard", LayoutDashboard, "Home"], ["Career Profile", CircleUserRound, "Profile"], ["GitHub Intelligence", GitBranch, "GitHub"],
     ["Job Discovery", BriefcaseBusiness, "Jobs"], ["Resume Studio", Sparkles, "Studio"], ["Applications", ClipboardList, "Tracker"],
   ] as const;
+  const groups = useMemo(() => groupPostings(jobs), [jobs]);
   const navigation = useGlassNavigation((index) => setTab(nav[index][0]));
   if (authStatus !== "signed-in") {
     return <AuthGate configured={isSupabaseConfigured()} checking={authStatus === "loading"} />;
   }
+
+  if (!ready) return <main className="workspace-loading" role="status">
+    {notice ? <>{notice} <button onClick={() => location.reload()}>Retry</button></> :
+      <>Loading your workspace…<div aria-hidden="true" /></>}
+  </main>;
 
   const nextStep = !profile.skills.length
     ? { text: "Add your skills or import a resume to start matching roles.", action: "Complete profile", tab: "Career Profile" }
@@ -538,14 +578,14 @@ export default function Home() {
               </div>
             </section>
             <div className="metric-grid">
-              <Metric icon={BriefcaseBusiness} onOpen={() => setTab("Job Discovery")} label="Opportunities" value={jobs.length} detail={`${Object.values(matches).filter((m) => m.score !== null && m.score >= 70).length} strong matches`} />
+              <Metric icon={BriefcaseBusiness} onOpen={() => setTab("Job Discovery")} label="Opportunities" value={groups.length} detail={`${groups.filter(([job]) => (matches[job.id]?.score ?? 0) >= 70).length} strong matches`} />
               <Metric icon={GitBranch} onOpen={() => setTab("GitHub Intelligence")} label="Repositories" value={repos.length} detail="GitHub projects" />
               <Metric icon={ClipboardList} onOpen={() => setTab("Applications")} label="Applications" value={applications.length} detail={`${applications.filter((a) => a.status === "Interview").length} interviews`} />
               <Metric icon={Sparkles} onOpen={() => setTab("Resume Studio")} label="Resume versions" value={resumes.length} detail="Tailored drafts" />
             </div>
             <div className="two-column">
               <div className="panel"><PanelTitle title="Recent jobs" action="View all" onAction={() => setTab("Job Discovery")}/>
-                {jobs.slice(0, 4).map((job) => <JobRow key={job.id} job={job} match={matches[job.id]} onOpen={() => { setSelectedJob(job.id); setTab("Jobs"); }} />)}
+                {groups.slice(0, 4).map(([job]) => <JobRow key={job.id} job={job} match={matches[job.id]} onOpen={() => { setSelectedJob(job.id); setTab("Jobs"); }} />)}
                 {!jobs.length && <EmptyState text="Paste a job description to calculate your first match." />}
               </div>
               <div className="panel"><PanelTitle title="GitHub projects" action="Manage" onAction={() => setTab("GitHub Intelligence")}/>
@@ -571,10 +611,10 @@ export default function Home() {
                 <Field label="Graduation year" value={profile.graduationYear} onChange={(v) => setProfile({ ...profile, graduationYear: v })}/>
               </div>
               <label className="field wide">Professional summary<textarea value={profile.summary} onChange={(e) => setProfile({ ...profile, summary: e.target.value })}/></label>
-              <label className="field wide">Skills (comma separated)<input value={profile.skills.join(", ")} onChange={(e) => setProfile({ ...profile, skills: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })}/></label>
-              <label className="field wide">Experience (one item per line)<textarea value={profile.experience.join("\n")} onChange={(e) => setProfile({ ...profile, experience: e.target.value.split("\n").filter(Boolean) })}/></label>
-              <label className="field wide">Projects (one item per line)<textarea value={profile.projects.join("\n")} onChange={(e) => setProfile({ ...profile, projects: e.target.value.split("\n").filter(Boolean) })}/></label>
-              <label className="field wide">Certifications and achievements (one item per line)<textarea value={profile.certifications.join("\n")} onChange={(e) => setProfile({ ...profile, certifications: e.target.value.split("\n").filter(Boolean) })}/></label>
+              <label className="field wide">Skills (comma separated)<input value={profile.skills.join(", ")} onChange={(e) => setProfile({ ...profile, skills: e.target.value.split(",").map((s) => s.trimStart()) })}/></label>
+              <label className="field wide">Experience (one item per line)<textarea value={profile.experience.join("\n")} onChange={(e) => setProfile({ ...profile, experience: e.target.value.split("\n") })}/></label>
+              <label className="field wide">Projects (one item per line)<textarea value={profile.projects.join("\n")} onChange={(e) => setProfile({ ...profile, projects: e.target.value.split("\n") })}/></label>
+              <label className="field wide">Certifications and achievements (one item per line)<textarea value={profile.certifications.join("\n")} onChange={(e) => setProfile({ ...profile, certifications: e.target.value.split("\n") })}/></label>
               <div className="field-grid">
                 <Field label="GitHub URL" value={profile.links.github} onChange={(v) => setProfile({ ...profile, links: { ...profile.links, github: v } })}/>
                 <Field label="LinkedIn URL" value={profile.links.linkedin} onChange={(v) => setProfile({ ...profile, links: { ...profile.links, linkedin: v } })}/>
@@ -643,7 +683,7 @@ export default function Home() {
                 <a className="compact-row" key={repo.id} href={repo.url} target="_blank" rel="noopener noreferrer">
                   <GitBranch size={17}/>
                   <strong>{repo.name}</strong>
-                  <small>{repo.language}</small>
+                  <small>{[repo.language, ...(repo.evidence ?? []), repo.partial && "Incomplete"].filter(Boolean).join(" · ")}</small>
                   <ChevronRight size={16}/>
                 </a>
               ))}
@@ -681,7 +721,7 @@ export default function Home() {
                     <Field label="Work type" value={jobForm.workType} onChange={(v) => setJobForm({ ...jobForm, workType: v })}/>
                   </div>
                   <label className="field">Application URL
-                    <input type="url" placeholder="https://" value={jobForm.applyUrl} onChange={(e) => setJobForm({ ...jobForm, applyUrl: e.target.value })}/>
+                    <input type="url" placeholder="Saved link only · paste the description separately" value={jobForm.applyUrl} onChange={(e) => setJobForm({ ...jobForm, applyUrl: e.target.value })}/>
                     <small className="field-hint">Saved for reference. Only the pasted description is analysed.</small>
                   </label>
                 </div>
@@ -691,9 +731,13 @@ export default function Home() {
               </button>
             </div>
             <div className="panel saved-matches">
-              <div className="panel-title"><h3>Saved matches</h3><span>{jobs.length}</span></div>
-              {jobs.map((job) => <JobRow key={job.id} job={job} match={matches[job.id]}
-                onOpen={() => { setSelectedJob(job.id); setTab("Jobs"); }} />)}
+              <div className="panel-title"><h3>Saved matches</h3><span>{groups.length}</span></div>
+              {groups.map(([job, ...copies]) => <Fragment key={job.id}>
+                <JobRow job={job} match={matches[job.id]} onOpen={() => { setSelectedJob(job.id); setTab("Jobs"); }} />
+                {copies.length > 0 && <details><summary>{copies.length} earlier copies</summary>
+                  {copies.map(copy => <JobRow key={copy.id} job={copy} match={matches[copy.id]} onOpen={() => { setSelectedJob(copy.id); setTab("Jobs"); }} />)}
+                </details>}
+              </Fragment>)}
               {!jobs.length && <p>Your first match will appear here after analysis.</p>}
             </div>
           </div>
@@ -714,6 +758,10 @@ export default function Home() {
                 </div>
                 <div className="panel">
                   <PanelTitle title="Why you match"/>
+                  <p>{match.confidence} confidence · weights adjusted for available evidence</p>
+                  {match.inferred.length > 0 && <p>Inferred competencies · {match.inferred.join(", ")}</p>}
+                  {match.transferable.length > 0 && <p>Transferable evidence · {match.transferable.join(", ")}</p>}
+                  <details><summary>Requirement evidence</summary>{match.reasons.map(reason => <p key={reason}>{reason}</p>)}</details>
                   <div className="match-category-list">{match.categoryScores.map((category) => (
                     <div className="match-category" key={category.label}>
                       <span>{category.label}</span>
@@ -751,6 +799,20 @@ export default function Home() {
                 </div>
               )}
             </div>
+            {matches[selectedJob] && <form id="resume-choices" key={selectedJob} className="panel" onSubmit={event => event.preventDefault()}>
+              <details>
+                <summary>Review projects and skills before generating</summary>
+                <fieldset><legend>Projects · choose up to four</legend>
+                  {repos.map(repo => <label key={repo.id}><input type="checkbox" name="repo" value={repo.id}
+                    defaultChecked={matches[selectedJob].relevantProjects.includes(repo.name)} /> {repo.name}</label>)}
+                </fieldset>
+                <fieldset><legend>Skills · choose up to 24</legend>
+                  {[...new Set([...matches[selectedJob].matched, ...profile.skills])].map(skill =>
+                    <label key={skill}><input type="checkbox" name="skill" value={skill}
+                      defaultChecked={matches[selectedJob].matched.slice(0,14).includes(skill)} /> {skill}</label>)}
+                </fieldset>
+              </details>
+            </form>}
             <CompactList title="Saved resumes" limit={3}>
               {resumes.map((resume) => (
                 <div className="compact-row" key={resume.id}>
@@ -763,6 +825,7 @@ export default function Home() {
                           <p key={project.url}>
                             <strong>{project.name}</strong>
                             <small>{project.skills?.join(", ")}</small>
+                            {project.relevancePoints !== undefined && <small>{project.relevancePoints} ranking points · {[...(project.coverage ?? []), ...(project.evidence ?? [])].join(", ") || "Repository metadata or saved bullets"}</small>}
                           </p>
                         ))}
                       </details>
@@ -788,7 +851,23 @@ export default function Home() {
         {tab === "Applications" && (
           <div className="page-stack">
             <div className="metric-grid"><Metric label="Total" value={applications.length}/><Metric label="Applied" value={applications.filter((a) => ["Applied","Assessment","Interview","Offer"].includes(a.status)).length}/><Metric label="Interviews" value={applications.filter((a) => a.status === "Interview").length}/><Metric label="Offers" value={applications.filter((a) => a.status === "Offer").length}/></div>
-            <div className="panel"><PanelTitle title="Application tracker"/>{applications.map((application) => { const job = jobs.find((item) => item.id === application.jobId); return <div className="application-row" key={application.id}><div><strong>{job?.title || "Unknown role"}</strong><span>{job?.company || "Unknown company"}</span></div><select value={application.status} onChange={(e) => updateApplication(application, e.target.value)}>{["Discovered","Saved","Analysed","Resume generated","Awaiting approval","Applied","Assessment","Interview","Rejected","Offer"].map((status) => <option key={status}>{status}</option>)}</select></div>; })}{!applications.length && <EmptyState text="Save an opportunity to begin tracking it."/>}</div>
+            <div className="panel"><PanelTitle title="Application tracker"/>{applications.map((application) => { const job = jobs.find((item) => item.id === application.jobId); return <div className="application-row" key={application.id}><div><strong>{job?.title || "Unknown role"}</strong><span>{job?.company || "Unknown company"}</span>
+                <details><summary>Application details</summary>
+                  <form className="page-stack" onSubmit={event => {
+                    event.preventDefault();
+                    void updateApplication(application, application.status, new FormData(event.currentTarget))
+                      .catch(() => setNotice("Could not save application details."));
+                  }}>
+                    <label className="field">Applied on<input type="date" name="date" defaultValue={application.appliedAt?.slice(0,10)} /></label>
+                    <label className="field">Notes<textarea name="notes" maxLength={5000} defaultValue={application.notes} /></label>
+                    <label className="field">Resume<select name="resumeVersion" defaultValue={application.resumeVersion ?? ""}>
+                      <option value="">None selected</option>
+                      {resumes.filter(resume => resume.jobId === application.jobId).map(resume =>
+                        <option key={resume.id} value={resume.id}>{resume.content.title} · {new Date(resume.createdAt).toLocaleString()}</option>)}
+                    </select></label>
+                    <button className="secondary">Save details</button>
+                  </form>
+                </details></div><select aria-label={`Status for ${job?.title}`} value={application.status} onChange={(e) => updateApplication(application, e.target.value)}>{["Interested","Preparing","Withdrawn","Discovered","Saved","Analysed","Resume generated","Awaiting approval","Applied","Assessment","Interview","Rejected","Offer"].map((status) => <option key={status}>{status}</option>)}</select></div>; })}{!applications.length && <EmptyState text="Save an opportunity to begin tracking it."/>}</div>
           </div>
         )}
         </div>
@@ -887,12 +966,13 @@ function DownloadActions({ onExport }: { onExport: (format: "pdf" | "tex") => Pr
 
 function SkillPreview({ description }: { description: string }) {
   const text = useDeferredValue(description);
-  const skills = useMemo(() => text.trim() ? recognizedSkills(text) : [], [text]);
+  const { requirements: skills, mandatory, preferred } = useMemo(() => extractRequirements(text), [text]);
   return (
     <div className="skill-preview">
       <p role="status">{!text.trim() ? "Recognized skills will appear here" :
         skills.length ? `${skills.length} skill${skills.length === 1 ? "" : "s"} detected` : "No recognized skills yet"}</p>
-      {skills.map(skill => <span key={skill}>{skill}</span>)}
+      {skills.map(skill => <span key={skill}>{skill}{mandatory.includes(skill) ? " · required" : preferred.includes(skill) ? " · preferred" : ""}</span>)}
+      {competencies(text).map(item => <span key={item}>{item} · inferred</span>)}
     </div>
   );
 }

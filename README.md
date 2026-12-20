@@ -21,18 +21,21 @@
 
 ## How matching works
 
-The matcher extracts skills from a predefined vocabulary and compares them with profile text and GitHub repository metadata. The score is a weighted average across the categories that can be assessed. The weights below are relative and are normalized for each job.
+Engine 2.0 treats direct requirements and inferred competencies separately. It combines assessed category percentages using the following weights and divides by the sum of available weights.
 
-| Category | Relative weight |
+| Category | Weight |
 | --- | ---: |
-| Technical skills | 30 |
-| Relevant projects | 25 |
-| Experience | 20 |
-| Education | 15 |
+| Non-preferred technical requirements | 30 |
+| Project coverage | 30 |
+| Engineering competencies | 15 |
+| Experience relevance | 10 |
+| Preferred skills | 5 |
+| Education | 5 |
+| Domain | 5 |
 
-Preferences are currently unscored.
+Experience is normally omitted for internships. Missing mandatory skills remain visible. Sparse descriptions have low confidence. Project ranking rewards direct matches and additional coverage, with up to four projects per version. Review inferred signals and repository descriptions before exporting.
 
-Project selection is a separate ranking step. It gives more weight to mandatory skills than preferred skills, and boosts direct domain matches such as electronic trading or forecasting. Results depend on the quality of the job description, profile, and repository metadata; review them before using a resume.
+See [implementation and verification notes](VERIFICATION.md) for evidence limits, rollout and test results.
 
 ## Technology
 

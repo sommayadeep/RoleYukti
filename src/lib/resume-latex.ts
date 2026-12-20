@@ -51,6 +51,7 @@ function safeHref(value: string, label: string) {
   try {
     const url = new URL(value);
     if (!["http:", "https:", "mailto:", "tel:"].includes(url.protocol)) return escapeLatex(label);
+    if (/[{}\\%#^]/.test(url.href)) return escapeLatex(label);
     return `\\href{\\detokenize{${url.href}}}{${escapeLatex(label)}}`;
   } catch {
     return escapeLatex(label);
@@ -106,7 +107,7 @@ export function buildResumeLatex(content: ResumeContent, compact = false) {
     ? content.education.slice(educationMatch.index + educationMatch[0].length).trim()
     : "";
   const contact = [
-    profile.location,
+    escapeLatex(profile.location),
     profile.phone ? linkedLine(`tel:${profile.phone.replace(/[^\d+]/g, "")}`, profile.phone) : "",
     profile.email ? linkedLine(`mailto:${profile.email}`, profile.email) : "",
   ].filter(Boolean).join(" \\textbar{} ");
@@ -164,17 +165,17 @@ export function buildResumeLatex(content: ResumeContent, compact = false) {
 {\fontsize{8.2pt}{9.5pt}\selectfont ${links}}
 \end{center}
 \vspace{-2pt}
-\resumeSection{Summary}
+${content.summary ? '\\resumeSection{Summary}' : ''}
 ${escapeLatex(content.summary)}
-\resumeSection{Education}
+${content.education ? '\\resumeSection{Education}' : ''}
 \noindent\textbf{${escapeLatex(educationInstitution)}}\hfill ${escapeLatex(educationDate)}\par
 ${escapeLatex(educationDegree)}
-\resumeSection{Skills}
+${content.skills.length ? '\\resumeSection{Skills}' : ''}
 ${skillRows}
-\resumeSection{Experience}
+${content.experience.length ? '\\resumeSection{Experience}' : ''}
 ${experience}
 ${projectsSection}
-\resumeSection{Achievements and Certifications}
+${content.certifications.length ? '\\resumeSection{Achievements and Certifications}' : ''}
 ${itemize(content.certifications)}
 \end{document}
 `;

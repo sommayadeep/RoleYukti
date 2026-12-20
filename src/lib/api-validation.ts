@@ -28,7 +28,7 @@ export type ApplicationWriteBody = {
   notes?: string;
   resumeVersion?: string | null;
 };
-export type ResumeCreateBody = { jobId: string };
+export type ResumeCreateBody = { jobId: string; repositoryIds?: number[]; skills?: string[] };
 export type ResumeExportBody = { resumeId: string; format: "pdf" | "tex" | "preview" };
 
 const profileStringLimits: Record<string, number> = {
@@ -50,7 +50,7 @@ const profileArrayLimits: Record<string, { count: number; length: number }> = {
 };
 const applicationStatuses = new Set([
   "Discovered", "Saved", "Analysed", "Resume generated", "Awaiting approval",
-  "Applied", "Assessment", "Interview", "Rejected", "Offer",
+  "Interested", "Preparing", "Withdrawn", "Applied", "Assessment", "Interview", "Rejected", "Offer",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -281,7 +281,11 @@ export function isApplicationWriteBody(value: unknown): value is ApplicationWrit
 
 export function isResumeCreateBody(value: unknown): value is ResumeCreateBody {
   return isRecord(value) &&
-    hasOnlyKeys(value, ["jobId"]) &&
+    hasOnlyKeys(value, ["jobId", "repositoryIds", "skills"]) &&
+    (value.repositoryIds === undefined || (Array.isArray(value.repositoryIds) && value.repositoryIds.length <= 4 &&
+      value.repositoryIds.every(Number.isSafeInteger))) &&
+    (value.skills === undefined || (Array.isArray(value.skills) && value.skills.length <= 24 &&
+      value.skills.every(skill => isBoundedString(skill, 500, false)))) &&
     isBoundedString(value.jobId, 128, false);
 }
 
