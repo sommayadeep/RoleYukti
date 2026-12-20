@@ -115,11 +115,8 @@
     animation: arrival-reveal .9s cubic-bezier(.4,0,.25,1) forwards;
   }
   .login-arrival .sun-disc { display: none }
-  /* Finish the dashboard entrance behind the opaque login screen. */
-  .login-arrival ~ .content :is(.workspace-view, .page-stack > *, .sun-disc) {
-    animation-duration: 1ms;
-    animation-delay: 0s;
-  }
+  /* The OAuth callback targets this element before React confirms the session. */
+  .workspace-skeleton:target { visibility: hidden }
   .arrival-sun {
     position: relative;
     width: clamp(64px, 13vmin, 102px);

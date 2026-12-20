@@ -80,6 +80,15 @@ export default function Home() {
     isSupabaseConfigured() ? "loading" : "signed-out"
   );
   const [showArrival, setShowArrival] = useState(false);
+  useEffect(() => {
+    if (authStatus !== "loading" && window.location.hash === "#signed-in") {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
+    if (!showArrival) return;
+    // Keep the skeleton visible briefly after the 900 ms checkmark fades.
+    const timer = window.setTimeout(() => setShowArrival(false), 1300);
+    return () => window.clearTimeout(timer);
+  }, [authStatus, showArrival]);
   const [authEmail, setAuthEmail] = useState("");
   const authenticatedUserId = useRef("");
   const workspaceVersion = useRef<string | null>(null);
@@ -167,7 +176,6 @@ export default function Home() {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (window.location.hash === "#signed-in") {
-        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
         if (session && window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
           setShowArrival(true);
         }
@@ -478,11 +486,27 @@ export default function Home() {
   if (authStatus === "signed-out") {
     return <AuthGate configured={isSupabaseConfigured()} checking={false} />;
   }
+  if (showArrival) {
+    return (
+      <>
+        <div className="login-arrival" role="status">
+          <div className="arrival-sun" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 32l10 10 20-21" pathLength="1" strokeWidth="5" />
+            </svg>
+          </div>
+          <p>Signed in to <em>RoleYukti</em></p>
+          <Sunrise />
+        </div>
+        <WorkspaceSkeleton />
+      </>
+    );
+  }
   if (authStatus === "loading" || !ready) {
     if (notice) return <main className="workspace-error" role="alert">
       {notice} <button className="secondary" onClick={() => location.reload()}>Retry</button>
     </main>;
-    return <WorkspaceSkeleton />;
+    return <WorkspaceSkeleton checking={authStatus === "loading"} />;
   }
 
   const nextStep = !profile.skills.length
@@ -493,19 +517,6 @@ export default function Home() {
 
   return (
     <main className="app-shell" onPointerDown={playTouchIcon}>
-      {showArrival && (
-        <div className="login-arrival" role="status" onAnimationEnd={(event) => {
-          if (event.target === event.currentTarget) setShowArrival(false);
-        }}>
-          <div className="arrival-sun" aria-hidden="true">
-            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M17 32l10 10 20-21" pathLength="1" strokeWidth="5" />
-            </svg>
-          </div>
-          <p>Signed in to <em>RoleYukti</em></p>
-          <Sunrise />
-        </div>
-      )}
       <aside className="sidebar">
         <div className="brand">
           <Image
@@ -993,9 +1004,9 @@ function JobRow({ job, match, onOpen }: { job: Job; match?: Match; onOpen: () =>
   return <button className="job-row" onClick={onOpen}><div><strong>{job.title}</strong><span>{job.company} · {job.location}</span></div>{match ? <div className="match-badge">{match.score === null ? "not assessed" : `${match.score}%`}</div> : null}<ChevronRight size={16}/></button>;
 }
 
-function WorkspaceSkeleton() {
+function WorkspaceSkeleton({ checking = false }: { checking?: boolean }) {
   return (
-    <main className="app-shell workspace-skeleton" role="status">
+    <main id={checking ? "signed-in" : undefined} className="app-shell workspace-skeleton" role="status">
       <span className="sr-only">Loading your workspace…</span>
       <aside className="sidebar" aria-hidden="true">
         <div className="brand"><i style={{ width: "85%", height: 30 }} /></div>
