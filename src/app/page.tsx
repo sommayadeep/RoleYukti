@@ -876,7 +876,8 @@ export default function Home() {
                 generating={aiGenerating}
                 onRegenerate={generateAIResumes}
                 onPreview={(versionId) => {
-                  previewResume(versionId).catch((err) => setNotice(err instanceof Error ? err.message : "Preview failed"));
+                  const found = resumes.find((r) => r.id === versionId);
+                  if (found) previewResume(found).catch((err) => setNotice(err instanceof Error ? err.message : "Preview failed"));
                 }}
                 onSelectVersion={(versionId) => {
                   const found = resumes.find((r) => r.id === versionId);
