@@ -62,7 +62,13 @@ function getProjectBullets(repo: Repository) {
 // Related domains count toward project relevance only, never skill verification.
 const projectDomains = [
   { weight: 12, pattern: /\b(mobility|transportation|transit|ride hailing|ridesharing|fleet|car rental|flight management|flight tracking|route planning)\b/g },
+  { weight: 10, pattern: /\b(agentic ai|multi-agent|orchestration|rag|retrieval augmented|llm|large language model|generative ai|genai|reinforcement learning|deep learning|neural network|transformer|embeddings?|vector database|machine learning|ml|ai)\b/g },
+  { weight: 9, pattern: /\b(feature selection|data leakage|cross-validation|model evaluation|applied ml|ml research|experimental design|ablation|reproducible experiments?|hyperparameter|benchmark|predictive maintenance|remaining useful life|rul|time series|forecasting|scikit-learn|pytorch|tensorflow)\b/g },
+  { weight: 9, pattern: /\b(cybersecurity|intrusion detection|threat detection|anomaly detection|vulnerability|malware|siem|zero trust|encryption|penetration testing|security)\b/g },
+  { weight: 8, pattern: /\b(blockchain|web3|solidity|smart contracts?|ethereum|defi|distributed ledger)\b/g },
+  { weight: 7, pattern: /\b(cloud|kubernetes|docker|terraform|ci\/cd|devops|aws|gcp|azure|prometheus|grafana|infrastructure as code)\b/g },
   { weight: 4, pattern: /\b(backend|back end|full stack|apis?|fastapi|microservices?|server side|node\.js|postgresql|database|prisma|authentication|checkout|payments?|razorpay|supabase)\b/g },
+  { weight: 4, pattern: /\b(frontend|front end|react|next\.js|ui|ux|design system|tailwind|accessibility|state management)\b/g },
   { weight: 7, pattern: /\b(systems programming|operating systems? simulator|kernel|cpu scheduling|memory (allocation|management)|concurrency|synchronization|distributed systems?|infrastructure|multithreading|paging)\b/g },
   { weight: 4, pattern: /\b(real time|live tracking|websockets?|streaming|position updates)\b/g },
 ];

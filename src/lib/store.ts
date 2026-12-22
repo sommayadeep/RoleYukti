@@ -17,6 +17,29 @@ export type CareerProfile = {
   links: { github: string; linkedin: string; portfolio: string };
 };
 
+export type ProjectEvidenceRecord = {
+  repositoryId: number;
+  name: string;
+  githubUrl: string;
+  commitSha: string;
+  objective: string;
+  problemSolved: string;
+  implementedFeatures: string[];
+  documentedFeatures: string[];
+  plannedFeatures: string[];
+  mockedOrSimulated: string[];
+  unverifiedClaims: string[];
+  verifiedTechnologies: string[];
+  architecture: string[];
+  algorithms: string[];
+  evaluationMetrics: string[];
+  documentedResults: string[];
+  relevantCodePaths: string[];
+  implementationStatus: "implemented" | "prototype" | "documented" | "planned";
+  evidenceReferences: string[];
+  lastScannedAt: string;
+};
+
 export type Repository = {
   findings?: import("./evidence").Finding[];
   sha?: string;
@@ -24,6 +47,7 @@ export type Repository = {
   evidence?: string[];
   analysedAt?: string;
   partial?: boolean;
+  projectEvidence?: ProjectEvidenceRecord;
   id: number;
   name: string;
   description: string;
@@ -85,6 +109,10 @@ export type Application = {
 export type ResumeVersion = {
   originalJobId?:string;
   archived?:boolean; updatedAt?:string; parentId?:string;
+  provider?: string;
+  model?: string;
+  generationId?: string;
+  evaluation?: Record<string, unknown>;
   id: string;
   jobId: string;
   content: Record<string, unknown>;

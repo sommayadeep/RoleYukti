@@ -2,6 +2,8 @@
 
 import "./icon-motion.css";
 import { VersionEditor } from "./version-editor";
+import { AIComparisonPanel } from "./ai-comparison";
+import type { DualGenerationResult } from "@/lib/ai/types";
 import { sections,type Revision,type Archive,type Merge } from "@/lib/revisions";
 import { ActionIcon } from "./action-icon";
 import { useGlassNavigation } from "./use-glass-navigation";
@@ -395,6 +397,35 @@ export default function Home() {
     setResumes((current) => [resume, ...current.filter(item => item.id !== resume.id)]);
     setTab("Resume Studio");
     setNotice("Resume ready. Preview to download.");
+  }
+
+  const [aiGenerationResult, setAiGenerationResult] = useState<DualGenerationResult | null>(null);
+  const [aiGenerating, setAiGenerating] = useState(false);
+
+  async function generateAIResumes() {
+    if (!selectedJob) return;
+    const headers = getWorkspaceHeaders();
+    if (!headers) return;
+    setAiGenerating(true);
+    setNotice("Analyzing repository evidence and generating with Groq & Gemini…");
+    try {
+      const res = await fetch("/api/resume/generate", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ jobId: selectedJob }),
+      });
+      if (!res.ok) {
+        setNotice(await responseError(res, "Could not generate AI resumes"));
+        return;
+      }
+      if (!updateWorkspaceVersion(res)) return;
+      const payload = (await res.json()) as { generation: DualGenerationResult };
+      setAiGenerationResult(payload.generation);
+      setTab("Resume Studio");
+      setNotice("Dual-model AI resumes ready for comparison.");
+    } finally {
+      setAiGenerating(false);
+    }
   }
 
   async function exportResume(resumeId: string, format: "pdf" | "tex") {
@@ -802,7 +833,7 @@ export default function Home() {
             {jobs.filter((job) => job.id === selectedJob).map((job) => {
               const match = matches[job.id];
               return <Fragment key={job.id}><div className="panel"><p className="eyebrow">SELECTED OPPORTUNITY</p>
-                <button className="secondary" onClick={()=>archive("jobs",job.id,!job.archived)}>{job.archived?"Restore":"Archive"}</button><h2>{job.title}</h2><h3>{job.company} · {job.location}</h3><div className="chip-row">{job.requirements.map((skill) => <span key={skill}>{skill}</span>)}</div><div className="form-actions"><ActionButton className="primary" action={generateResume} pending="Generating…" onError={setNotice}><Sparkles size={17}/> Generate tailored resume</ActionButton>{job.applyUrl && <a className="secondary" href={job.applyUrl} target="_blank"><ActionIcon name="external"/>Open application</a>}<ActionButton className="secondary" action={() => saveApplication(job.id)} pending="Saving…" onError={setNotice}><ActionIcon name="bookmark"/> Save application</ActionButton></div></div>
+                <button className="secondary" onClick={()=>archive("jobs",job.id,!job.archived)}>{job.archived?"Restore":"Archive"}</button><h2>{job.title}</h2><h3>{job.company} · {job.location}</h3><div className="chip-row">{job.requirements.map((skill) => <span key={skill}>{skill}</span>)}</div><div className="form-actions"><ActionButton className="primary" action={generateAIResumes} pending="Generating AI Resumes…" onError={setNotice}><Sparkles size={17}/> Generate AI Resumes</ActionButton><ActionButton className="secondary" action={generateResume} pending="Generating…" onError={setNotice}>Deterministic Resume</ActionButton>{job.applyUrl && <a className="secondary" href={job.applyUrl} target="_blank"><ActionIcon name="external"/>Open application</a>}<ActionButton className="secondary" action={() => saveApplication(job.id)} pending="Saving…" onError={setNotice}><ActionIcon name="bookmark"/> Save application</ActionButton></div></div>
               {match && <div className="match-layout">
                 <div className="score-card">
                   <div className="score-ring" style={{ "--score": `${(match.score ?? 0) * 3.6}deg` } as React.CSSProperties}>
@@ -839,6 +870,20 @@ export default function Home() {
 
         {tab === "Resume Studio" && (
           <div className="page-stack compact-workspace">
+            {aiGenerationResult && (
+              <AIComparisonPanel
+                result={aiGenerationResult}
+                generating={aiGenerating}
+                onRegenerate={generateAIResumes}
+                onSelectVersion={(versionId) => {
+                  const found = resumes.find((r) => r.id === versionId);
+                  if (found) setNotice(`Selected AI resume (${versionId.slice(0, 8)}). Edit or download below.`);
+                }}
+                onDownload={(versionId, format) => {
+                  exportResume(versionId, format).catch((err) => setNotice(err instanceof Error ? err.message : "Export failed"));
+                }}
+              />
+            )}
             <div className="panel">
               {jobs.length ? (
                 <div className="resume-controls">
