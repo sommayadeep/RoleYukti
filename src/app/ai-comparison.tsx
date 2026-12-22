@@ -6,6 +6,7 @@ import type { DualGenerationResult, EvaluatedCandidateResume } from "@/lib/ai/ty
 type Props = {
   result: DualGenerationResult;
   onSelectVersion: (versionId: string) => void;
+  onPreview: (versionId: string) => void;
   onDownload: (versionId: string, format: "pdf" | "tex") => void;
   onRegenerate: () => void;
   generating: boolean;
@@ -15,11 +16,13 @@ function CandidateCard({
   candidate,
   isRecommended,
   onSelect,
+  onPreview,
   onDownload,
 }: {
   candidate: EvaluatedCandidateResume;
   isRecommended: boolean;
   onSelect: () => void;
+  onPreview: () => void;
   onDownload: (format: "pdf" | "tex") => void;
 }) {
   const { evaluation, output } = candidate;
@@ -101,8 +104,15 @@ function CandidateCard({
       <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
         <button
           type="button"
-          onClick={onSelect}
+          onClick={onPreview}
           className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800"
+        >
+          Preview Resume
+        </button>
+        <button
+          type="button"
+          onClick={onSelect}
+          className="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 text-slate-700 hover:bg-slate-50"
         >
           Select &amp; Edit
         </button>
@@ -128,6 +138,7 @@ function CandidateCard({
 export function AIComparisonPanel({
   result,
   onSelectVersion,
+  onPreview,
   onDownload,
   onRegenerate,
   generating,
@@ -181,6 +192,7 @@ export function AIComparisonPanel({
           <CandidateCard
             candidate={result.recommended}
             isRecommended
+            onPreview={() => onPreview(result.recommended.id)}
             onSelect={() => onSelectVersion(result.recommended.id)}
             onDownload={(fmt) => onDownload(result.recommended.id, fmt)}
           />
@@ -190,6 +202,7 @@ export function AIComparisonPanel({
             <CandidateCard
               candidate={result.alternative}
               isRecommended={false}
+              onPreview={() => onPreview(result.alternative!.id)}
               onSelect={() => onSelectVersion(result.alternative!.id)}
               onDownload={(fmt) => onDownload(result.alternative!.id, fmt)}
             />

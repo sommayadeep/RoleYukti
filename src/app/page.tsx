@@ -833,7 +833,7 @@ export default function Home() {
             {jobs.filter((job) => job.id === selectedJob).map((job) => {
               const match = matches[job.id];
               return <Fragment key={job.id}><div className="panel"><p className="eyebrow">SELECTED OPPORTUNITY</p>
-                <button className="secondary" onClick={()=>archive("jobs",job.id,!job.archived)}>{job.archived?"Restore":"Archive"}</button><h2>{job.title}</h2><h3>{job.company} · {job.location}</h3><div className="chip-row">{job.requirements.map((skill) => <span key={skill}>{skill}</span>)}</div><div className="form-actions"><ActionButton className="primary" action={generateAIResumes} pending="Generating AI Resumes…" onError={setNotice}><Sparkles size={17}/> Generate AI Resumes</ActionButton><ActionButton className="secondary" action={generateResume} pending="Generating…" onError={setNotice}>Deterministic Resume</ActionButton>{job.applyUrl && <a className="secondary" href={job.applyUrl} target="_blank"><ActionIcon name="external"/>Open application</a>}<ActionButton className="secondary" action={() => saveApplication(job.id)} pending="Saving…" onError={setNotice}><ActionIcon name="bookmark"/> Save application</ActionButton></div></div>
+                <button className="secondary" onClick={()=>archive("jobs",job.id,!job.archived)}>{job.archived?"Restore":"Archive"}</button><h2>{job.title}</h2><h3>{job.company} · {job.location}</h3><div className="chip-row">{job.requirements.map((skill) => <span key={skill}>{skill}</span>)}</div><div className="form-actions"><ActionButton className="primary" action={generateAIResumes} pending="Generating AI Resumes…" onError={setNotice}><Sparkles size={17}/> Generate AI Resumes</ActionButton>{job.applyUrl && <a className="secondary" href={job.applyUrl} target="_blank"><ActionIcon name="external"/>Open application</a>}<ActionButton className="secondary" action={() => saveApplication(job.id)} pending="Saving…" onError={setNotice}><ActionIcon name="bookmark"/> Save application</ActionButton></div></div>
               {match && <div className="match-layout">
                 <div className="score-card">
                   <div className="score-ring" style={{ "--score": `${(match.score ?? 0) * 3.6}deg` } as React.CSSProperties}>
@@ -875,6 +875,9 @@ export default function Home() {
                 result={aiGenerationResult}
                 generating={aiGenerating}
                 onRegenerate={generateAIResumes}
+                onPreview={(versionId) => {
+                  previewResume(versionId).catch((err) => setNotice(err instanceof Error ? err.message : "Preview failed"));
+                }}
                 onSelectVersion={(versionId) => {
                   const found = resumes.find((r) => r.id === versionId);
                   if (found) setNotice(`Selected AI resume (${versionId.slice(0, 8)}). Edit or download below.`);
