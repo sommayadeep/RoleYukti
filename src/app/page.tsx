@@ -899,8 +899,8 @@ export default function Home() {
                     <option value="">Choose a job</option>
                     {jobs.filter(job=>!job.archived).map((job) => <option value={job.id} key={job.id}>{job.title} — {job.company}</option>)}
                   </select>
-                  <ActionButton className="primary" action={generateResume} pending="Generating…" onError={setNotice} disabled={!selectedJob}>
-                    <Sparkles size={17}/> Generate resume
+                  <ActionButton className="primary" action={generateAIResumes} pending="Generating AI Resumes…" onError={setNotice} disabled={!selectedJob}>
+                    <Sparkles size={17}/> Generate AI Resumes
                   </ActionButton>
                 </div>
               ) : (
