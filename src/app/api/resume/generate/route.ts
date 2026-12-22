@@ -114,6 +114,7 @@ export async function POST(request: NextRequest) {
   return versionedJson(
     {
       generation,
+      versions: createdVersions,
       recommendedVersionId: recVersion.id,
       alternativeVersionId: generation.alternative?.id,
     },

@@ -419,7 +419,10 @@ export default function Home() {
         return;
       }
       if (!updateWorkspaceVersion(res)) return;
-      const payload = (await res.json()) as { generation: DualGenerationResult };
+      const payload = (await res.json()) as { generation: DualGenerationResult; versions?: Resume[] };
+      if (payload.versions?.length) {
+        setResumes((current) => [...payload.versions!, ...current]);
+      }
       setAiGenerationResult(payload.generation);
       setTab("Resume Studio");
       setNotice("Dual-model AI resumes ready for comparison.");
