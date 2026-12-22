@@ -421,7 +421,8 @@ export default function Home() {
       if (!updateWorkspaceVersion(res)) return;
       const payload = (await res.json()) as { generation: DualGenerationResult; versions?: Resume[] };
       if (payload.versions?.length) {
-        setResumes((current) => [...payload.versions!, ...current]);
+        const addedIds = new Set(payload.versions.map((v) => v.id));
+        setResumes((current) => [...payload.versions!, ...current.filter((item) => !addedIds.has(item.id))]);
       }
       setAiGenerationResult(payload.generation);
       setTab("Resume Studio");
