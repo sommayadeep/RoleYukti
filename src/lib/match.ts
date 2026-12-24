@@ -1,5 +1,6 @@
 import { assessEligibility, requirementGroups } from "./eligibility.ts";
 import { evidenceFor } from "./evidence.ts";
+import { eligible, projectTitle } from "./project-privacy.ts";
 import { selectResumeProjects } from "./project-selection.ts";
 import type { CareerProfile, Job, Match, Repository } from "./store";
 import { related, mentions, matchesSkill, competencies, completedText } from "./skill-matcher.ts";
@@ -59,6 +60,7 @@ export function reanalyseJob(job: Job): Job {
 }
 
 export function calculateMatch(profile: CareerProfile, repositories: Repository[], job: Job): Match {
+  repositories = repositories.filter(repo => eligible(repo));
   const requirements = job.requirements;
   const role = job.title + " " + job.description;
   const excluded=new Set([...requirements,...(job.optional ?? [])]);
@@ -123,13 +125,13 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
       const linked=related[skill]?.filter(name=>sources.some(source=>matchesSkill(source,name))) ?? [];
       return linked.length ? skill+" unverified. Related evidence · "+linked.join(", ") : skill+" — no direct evidence";
     }
-    const source = index === 0 ? "profile" : index === 1 ? "experience" : repositories[index - 2].name;
+    const source = index === 0 ? "profile" : index === 1 ? "experience" : projectTitle(repositories[index - 2]);
     const path=index>=2 ? evidence[index-2].records.find(record=>record.skill===skill && record.strength==="direct")?.explanation : "";
     return skill + " — " + source + (path ? " · "+path : "") + (sources[index].toLowerCase().includes(skill.toLowerCase()) ? "" : " (alias)");
   });
   const explanations: Record<string,string>={
     "Technical skills": requiredGroups.filter(supported).length+" of "+requiredGroups.length+" non-preferred skills supported.",
-    "Relevant projects": "Direct competency evidence receives full credit. Description-only signals receive one quarter. "+repositories.filter((_,i)=>contextualSignals[i].some(item=>inferred.includes(item))).map(repo=>repo.name).join(", "),
+    "Relevant projects": "Direct competency evidence receives full credit. Description-only signals receive one quarter. "+repositories.filter((_,i)=>contextualSignals[i].some(item=>inferred.includes(item))).map(projectTitle).join(", "),
     Competencies: "Profile and experience signals · "+inferred.filter(item=>independent.includes(item)).join(", "),
     Experience: experience?.detail ?? "No minimum duration specified.",
     Education: education?.detail ?? "No degree level specified.",
@@ -157,7 +159,8 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
     ) / assessedWeight)
     : null;
 
-  const relevantProjects = selectResumeProjects(repositories, job).map((project) => project.name);
+  const selected = selectResumeProjects(repositories, job);
+  const relevantProjects = selected.map((project) => project.name);
   const eligibilityFlags = eligibility.filter(item=>item.status!=="Satisfied")
     .map(item=>item.requirement+" — "+item.status+" · "+item.detail);
 
@@ -176,6 +179,7 @@ export function calculateMatch(profile: CareerProfile, repositories: Repository[
     })),
     matched,
     missing,
+    relevantProjectIds: selected.map(p=>p.repositoryId),
     relevantProjects,
     eligibilityFlags,
   };

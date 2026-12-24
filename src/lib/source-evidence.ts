@@ -4,6 +4,7 @@ import type {Finding} from "./evidence";
 const manifests=/(?:^|\/)(?:package\.json|requirements\.txt|pyproject\.toml|pom\.xml|build\.gradle|go\.mod|Cargo\.toml)$/i;
 const tests=/(?:^|\/)(?:tests?|__tests__)\/|\.(test|spec)\.|(?:jest|vitest|playwright)\.config/i;
 export function priority(path:string){
+  if(/credential|secret|password|token|private.?key|customer|personal|dump|\.env|\.(pem|pfx|key|sql|csv|db)($|\.)/i.test(path)) return 0;
   if(/(^|\/)(dist|build|vendor|node_modules|coverage|generated|target|\.next)\/|\.min\.|\.lock$|\.generated\./i.test(path)) return 0;
   if(manifests.test(path)) return 6;
   if(/(?:api|routes|src)\/(?:.*\/)?(route|app|main|index|server)\.(tsx?|jsx?|py|go|rs)$/i.test(path)) return 5;

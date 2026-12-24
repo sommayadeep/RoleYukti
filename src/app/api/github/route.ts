@@ -1,3 +1,6 @@
+import { eligible, syncRepositories, validSharing, type Sharing } from "@/lib/project-privacy";
+import { seal, unseal } from "@/lib/token-crypto";
+
 import {requestStatus} from "@/lib/request-limit";
 import { NextRequest } from "next/server";
 import { isGitHubScanBody, isRepositoryBulletUpdate, readJsonBody } from "@/lib/api-validation";
@@ -27,19 +30,36 @@ export async function POST(request: NextRequest) {
   const versioned = await readWorkspaceForMutation(request, auth.supabase, auth.userId);
   if (!versioned.ok) return versioned.response;
 
-  const { username, token } = parsed.value;
+  const { username, retry } = parsed.value;
+  const data = versioned.workspace.data;
+  const supplied = parsed.value.token?.trim();
+  let token = supplied;
+  let sealed = data.github?.sealed;
+  try {
+    if (supplied) sealed = seal(supplied,auth.userId);
+    else if (sealed) token = unseal(sealed,auth.userId);
+  } catch {
+    return privateJson({error:"Cannot access saved credentials. Check server GITHUB_TOKEN_KEY or replace the token."},{status:503});
+  }
   const previous = new Map(
     versioned.workspace.data.repositories.map((repo) => [repo.id, repo])
   );
   try {
-    const repositories = await scanGitHubRepositories(username, token, previous);
-    versioned.workspace.data.repositories = repositories;
+    const repositories = await scanGitHubRepositories(username, token, previous, retry);
+    syncRepositories(data,repositories);
+    data.github = {login:username,sealed,syncedAt:new Date().toISOString()};
     versioned.workspace.data.profile.links.github = `https://github.com/${username}`;
     const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
     if (!saved.ok) return saved.response;
     return versionedJson(repositories, saved.revision);
   } catch (error) {
     if (error instanceof GitHubScanError) {
+      if (error.status === 401 && !supplied) {
+        delete data.github;
+        syncRepositories(data,data.repositories.filter(r=>!r.private));
+        const saved = await commitWorkspace(auth.supabase,auth.userId,versioned.workspace);
+        if (!saved.ok) return saved.response;
+      }
       return privateJson({ error: error.message }, { status: error.status });
     }
     throw error;
@@ -62,6 +82,7 @@ export async function PUT(request: NextRequest) {
     return privateJson({ error: "Repository not found in your workspace" }, { status: 404 });
   }
 
+  if (versioned.workspace.data.repositories[repositoryIndex].private) return privateJson({error:"Use private project settings."},{status:400});
   const repository = {
     ...versioned.workspace.data.repositories[repositoryIndex],
     bullets: bullets.map((bullet) => bullet.trim()).filter(Boolean),
@@ -70,4 +91,27 @@ export async function PUT(request: NextRequest) {
   const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
   if (!saved.ok) return saved.response;
   return versionedJson({ repository }, saved.revision);
+}
+
+function sharingRequest(value: unknown): value is {id:number; sharing:Sharing} {
+  const input = value as {id:number; sharing:unknown};
+  return Number.isSafeInteger(input?.id) && validSharing(input.sharing);
+}
+
+export async function PATCH(request: NextRequest) {
+  const auth = await getAuthenticatedClient();
+  if ("response" in auth) return auth.response;
+  const parsed = await readJsonBody(request,sharingRequest,"sharing preferences (use plain text without links or secrets)");
+  if (!parsed.ok) return privateJson({error:parsed.error},{status:parsed.status});
+  const result = await readWorkspaceForMutation(request,auth.supabase,auth.userId);
+  if (!result.ok) return result.response;
+  const data = result.workspace.data;
+  const repo = data.repositories.find(r=>r.id===parsed.value.id);
+  if (!repo || (repo.private && !data.github?.sealed)) return privateJson({error:"Rescan this repository."},{status:409});
+  repo.sharing = parsed.value.sharing;
+  repo.permission = crypto.randomUUID();
+  data.matches = {};
+  const saved = await commitWorkspace(auth.supabase,auth.userId,result.workspace);
+  if (!saved.ok) return saved.response;
+  return versionedJson({enabled:eligible(repo,true)},saved.revision);
 }

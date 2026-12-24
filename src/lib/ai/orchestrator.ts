@@ -57,7 +57,7 @@ function buildDeterministicFallback(
         name: p.name,
         githubUrl: p.url,
         skills: p.skills,
-        bullets: p.bullets.length > 0 ? p.bullets : ["Implemented core functionality in repository."],
+        bullets: p.bullets,
         evidenceReferences: ev?.relevantCodePaths ?? [],
       };
     }),
@@ -170,7 +170,7 @@ export async function runDualResumeGeneration(options: {
     createdAt: new Date().toISOString(),
   };
 
-  if (!usedFallback) {
+  if (!usedFallback && !bypassCache) {
     generationCache.set(cacheKey, finalResult);
   }
   return finalResult;

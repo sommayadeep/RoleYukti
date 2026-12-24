@@ -1,6 +1,8 @@
 "use client";
 
 import "./icon-motion.css";
+import { RepositoryControls } from "./repository-controls";
+import { eligible, type Sharing } from "@/lib/project-privacy";
 import { VersionEditor } from "./version-editor";
 import { AIComparisonPanel } from "./ai-comparison";
 import type { DualGenerationResult } from "@/lib/ai/types";
@@ -27,10 +29,10 @@ type Profile = {
   links: { github: string; linkedin: string; portfolio: string };
 };
 type Job = { archived?:boolean; id: string; title: string; company: string; location: string; workType: string; description: string; requirements: string[]; mandatory: string[]; preferred: string[]; applyUrl: string };
-type Match = { confidenceReason:string; eligibility:{requirement:string;status:string;detail:string}[]; confidence: string; inferred: string[]; transferable: string[]; reasons: string[]; jobId: string; score: number | null; matched: string[]; missing: string[]; relevantProjects: string[]; eligibilityFlags: string[]; categoryScores: { explanation:string; label: string; score: number | null }[] };
-type Repo = { findings?:{skill:string;source:string;path:string}[]; evidence?: string[]; partial?: boolean; id: number; name: string; description: string; language: string | null; languages: string[]; stars: number; url: string; topics: string[] };
+type Match = { resumeSkills:string[]; confidenceReason:string; eligibility:{requirement:string;status:string;detail:string}[]; confidence: string; inferred: string[]; transferable: string[]; reasons: string[]; jobId: string; score: number | null; matched: string[]; missing: string[]; relevantProjectIds:number[]; relevantProjects: string[]; eligibilityFlags: string[]; categoryScores: { explanation:string; label: string; score: number | null }[] };
+type Repo = import("@/lib/store").Repository;
 type Application = { originalJobId?:string; appliedAt?: string | null; id: string; jobId: string; status: string; notes: string; resumeVersion: string | null };
-type Resume = { originalJobId?:string; archived?:boolean; updatedAt?:string; id: string; jobId: string; content: { unsupportedClaims?:string[]; experience:string[]; order?:string[]; title: string; summary: string; skills: string[]; missingRequirements: string[]; projects: { bullets?:string[]; name: string; relevancePoints?: number; coverage?: string[]; evidence?: string[]; skills?: string[]; description: string; url: string }[] }; createdAt: string };
+type Resume = { originalJobId?:string; archived?:boolean; updatedAt?:string; id: string; jobId: string; content: { unsupportedClaims?:string[]; experience:string[]; order?:string[]; title: string; summary: string; skills: string[]; missingRequirements: string[]; projects: { private?:boolean; repositoryId?:number; bullets?:string[]; name: string; relevancePoints?: number; coverage?: string[]; evidence?: string[]; skills?: string[]; description: string; url: string }[] }; createdAt: string };
 
 const emptyProfile: Profile = {
   name: "", email: "", phone: "", location: "", headline: "", summary: "", education: "",
@@ -98,6 +100,8 @@ export default function Home() {
   const workspaceVersion = useRef<string | null>(null);
   const [tab, setTab] = useState("Dashboard");
   const [profile, setProfile] = useState<Profile>(emptyProfile);
+  const [connection,setConnection]=useState<{saved?:boolean;login?:string;syncedAt?:string}>({});
+  const [filter,setFilter]=useState("All");
   const [repos, setRepos] = useState<Repo[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [matches, setMatches] = useState<Record<string, Match>>({});
@@ -113,7 +117,7 @@ export default function Home() {
   const [isUploadingResume, setIsUploadingResume] = useState(false);
   const [isResumeDragActive, setIsResumeDragActive] = useState(false);
   const [isAnalyzingJob, setIsAnalyzingJob] = useState(false);
-  const [preview, setPreview] = useState<{ resumeId: string; title: string; url: string } | null>(null);
+  const [preview, setPreview] = useState<{ receipt:string; resumeId: string; title: string; url: string } | null>(null);
   const [previewingResumeId, setPreviewingResumeId] = useState("");
 
   const [ready, setReady] = useState(false);
@@ -133,9 +137,11 @@ export default function Home() {
     if (!version) throw new Error("The server did not return a workspace version. Reload and try again.");
     if (owner !== authenticatedUserId.current || sequence!==refreshSequence.current || priorRevision!==workspaceVersion.current) return;
     setReady(true);
-    setGithubUser((workspace.profile?.links?.github || workspace.repositories?.[0]?.url || "").match(/^https?:\/\/(?:www\.)?github\.com\/([\w-]+)/i)?.[1] ?? "");
+    setGithubUser(workspace.connection?.login ?? (workspace.profile?.links?.github || workspace.repositories?.[0]?.url || "").match(/^https?:\/\/(?:www\.)?github\.com\/([\w-]+)/i)?.[1] ?? "");
     workspaceVersion.current = version;
     setProfile(normalizeProfile(workspace.profile ?? {}));
+    setAiGenerationResult(null);
+    setConnection(workspace.connection ?? {});
     setRepos(workspace.repositories ?? []);
     setJobs(workspace.jobs ?? []);
     setMatches(workspace.matches ?? {});
@@ -145,11 +151,13 @@ export default function Home() {
   const clearWorkspace = useCallback(() => {
     workspaceVersion.current = null;
     setProfile(emptyProfile);
+    setConnection({});
     setRepos([]);
     setJobs([]);
     setMatches({});
     setApplications([]);
     setEditing(null);
+    setAiGenerationResult(null);
     setResumes([]);
     setSelectedJob("");
     setJobForm({ title: "", company: "", location: "", workType: "Not specified", applyUrl: "", description: "" });
@@ -267,7 +275,22 @@ export default function Home() {
     }
   }
 
-  async function scanGithub() {
+  async function githubAction(method:"PATCH"|"DELETE"|"POST",id?:number,sharing?:Sharing) {
+    const headers=getWorkspaceHeaders();
+    if (!headers) return;
+    try {
+      const response=await fetch(id?"/api/github":"/api/github/token",{
+        method,headers,body:id?JSON.stringify({id,sharing}):undefined
+      });
+      if (!response.ok) throw new Error(await responseError(response,"Could not update GitHub settings."));
+      const result=await response.json();
+      if (method==="DELETE") setGithubToken("");
+      await refresh();
+      setNotice(result.expired?"Token rejected. Private data removed.":id?"Preferences saved. Generate a new resume.":method==="DELETE"?"Connection removed.":"Connection verified.");
+    } catch(error){setNotice(error instanceof Error?error.message:"GitHub request failed.");}
+  }
+
+  async function scanGithub(retry?:number|"incomplete") {
     const headers = getWorkspaceHeaders();
     if (!headers) return;
     setNotice("");
@@ -275,7 +298,7 @@ export default function Home() {
       const res = await fetch("/api/github", {
         method: "POST",
         headers,
-        body: JSON.stringify({ username: githubUser, token: githubToken }),
+        body: JSON.stringify({ username: githubUser, token: githubToken,retry }),
       });
       const text = await res.text();
       if (res.ok && !updateWorkspaceVersion(res)) return;
@@ -287,6 +310,7 @@ export default function Home() {
       }
       if (!res.ok) {
         const apiError = !Array.isArray(data) && typeof data.error === "string" ? data.error : undefined;
+        if (res.status===401) await refresh();
         setNotice(mutationError(res.status, apiError, "Could not scan GitHub repositories."));
         return;
       }
@@ -298,7 +322,7 @@ export default function Home() {
       }));
       setGithubToken("");
       await refresh();
-      setNotice(`${data.length} repositories indexed · ${data.filter(repo => repo.partial).length} incomplete. Rescan to retry incomplete records.`);
+      setNotice(`${data.filter(r=>!r.partial).length} repositories indexed · ${data.filter(repo => repo.partial).length} incomplete. Rescan to retry incomplete records.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not scan GitHub repositories.");
     }
@@ -361,7 +385,8 @@ export default function Home() {
     const headers=getWorkspaceHeaders();
     if(!headers) throw new Error("Workspace unavailable");
     const response=await fetch("/api/"+resource,{method:"PATCH",headers,body:JSON.stringify(change)});
-    if(!response.ok || !updateWorkspaceVersion(response)) throw new Error("Could not save changes");
+    if(!response.ok) throw new Error(await responseError(response,"Could not save changes"));
+    if(!updateWorkspaceVersion(response)) throw new Error("Could not save changes");
     const data=await response.json();
     await refresh();
     setNotice(data.duplicate?"Identical version already saved.":"Changes saved");
@@ -402,8 +427,11 @@ export default function Home() {
   const [aiGenerationResult, setAiGenerationResult] = useState<DualGenerationResult | null>(null);
   const [aiGenerating, setAiGenerating] = useState(false);
 
-  async function generateAIResumes() {
-    if (!selectedJob) return;
+  async function generateAIResumes(jobId=selectedJob) {
+    if (!jobId) return;
+    const editor=document.querySelector<HTMLFormElement>("#resume-choices");
+    const repositoryIds=editor ? new FormData(editor).getAll("repo").map(Number) : undefined;
+    if (repositoryIds && repositoryIds.length>4) {setNotice("Select up to four projects.");return;}
     const headers = getWorkspaceHeaders();
     if (!headers) return;
     setAiGenerating(true);
@@ -412,7 +440,7 @@ export default function Home() {
       const res = await fetch("/api/resume/generate", {
         method: "POST",
         headers,
-        body: JSON.stringify({ jobId: selectedJob }),
+        body: JSON.stringify({ jobId, repositoryIds }),
       });
       if (!res.ok) {
         setNotice(await responseError(res, "Could not generate AI resumes"));
@@ -424,6 +452,7 @@ export default function Home() {
         const addedIds = new Set(payload.versions.map((v) => v.id));
         setResumes((current) => [...payload.versions!, ...current.filter((item) => !addedIds.has(item.id))]);
       }
+      setSelectedJob(jobId);
       setAiGenerationResult(payload.generation);
       setTab("Resume Studio");
       setNotice("Dual-model AI resumes ready for comparison.");
@@ -433,7 +462,12 @@ export default function Home() {
   }
 
   async function exportResume(resumeId: string, format: "pdf" | "tex") {
-    const res = await fetch("/api/resume/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resumeId, format }) });
+    const version=resumes.find(r=>r.id===resumeId);
+    const restricted=version?.content.projects.filter(p=>p.private) ?? [];
+    if (!version) throw new Error("Reload the current resume.");
+    if (restricted.length && preview?.resumeId!==resumeId) return previewResume(version);
+    if (restricted.length && !window.confirm("I reviewed all private project details and links and approve this export.")) return;
+    const res = await fetch("/api/resume/export", { method: "POST", headers: { "Content-Type": "application/json", "X-Reviewed-Resume":preview?.receipt ?? "" }, body: JSON.stringify({ resumeId, format }) });
     if (!res.ok) {
       const error = await res.json().catch(() => null);
       throw new Error(error?.error ?? `Export failed (${res.status})`);
@@ -466,7 +500,7 @@ export default function Home() {
       const blob = await res.blob();
       if (blob.type !== "application/pdf") throw new Error("The resume preview image could not be generated.");
       if(activeOwner!==authenticatedUserId.current) return;
-      setPreview({ resumeId: resume.id, title: resume.content.title, url: URL.createObjectURL(blob) });
+      setPreview({ receipt:res.headers.get("X-Reviewed-Resume") ?? "", resumeId: resume.id, title: resume.content.title, url: URL.createObjectURL(blob) });
       setNotice("Review your resume below. Download it when you are ready.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not prepare resume preview.");
@@ -753,20 +787,26 @@ export default function Home() {
                   <GitBranch size={17}/> Scan repositories
                 </ActionButton>
               </div>
-              <details open={Boolean(githubToken)}>
-                <summary>{githubToken ? "Access token in use" : "Add access token (optional)"}</summary>
+              <p>{connection.saved ? "Saved token · @"+connection.login : "Public mode · No saved token"} {connection.syncedAt && " · Last sync "+new Date(connection.syncedAt).toLocaleString()}</p>
+              <details>
+                <summary>{connection.saved ? "Update token" : "Add access token"}</summary>
                 <Field label="Personal access token" value={githubToken} onChange={setGithubToken} secret/>
+                <small>Use a fine-grained token with read-only Metadata and Contents for selected or all repositories. Set an expiration date. Scan to save.</small>
               </details>
+              {connection.saved && <>
+                <button className="secondary" onClick={()=>githubAction("POST")}>Test connection</button>
+                <button className="secondary" onClick={()=>{if(confirm("Remove the token, private records and their entries in saved resumes?")) void githubAction("DELETE");}}>Remove token</button>
+              </>}
+              <p>{repos.length} accessible · {repos.filter(r=>!r.private).length} public · {repos.filter(r=>r.private).length} private · {repos.filter(r=>!r.partial).length} indexed · {repos.filter(r=>r.partial).length} incomplete</p>
+              <select aria-label="Filter repositories" value={filter} onChange={e=>setFilter(e.target.value)}>
+                {["All","Public","Private","Indexed","Incomplete"].map(f=><option key={f}>{f}</option>)}
+              </select>
+              {repos.some(r=>r.partial) && <button className="secondary" onClick={()=>scanGithub("incomplete")}>Retry incomplete repositories</button>}
             </div>
             <CompactList title="Repositories" limit={5}>
-              {repos.map((repo) => (
-                <a className="compact-row" key={repo.id} href={repo.url} target="_blank" rel="noopener noreferrer">
-                  <GitBranch size={17}/>
-                  <strong>{repo.name}</strong>
-                  <small>{[repo.language, ...new Set(repo.findings?.filter(item=>item.source==="implementation").map(item=>item.skill)), repo.partial ? "Incomplete" : "Indexed"].filter(Boolean).join(" · ")}</small>
-                  <ChevronRight size={16}/>
-                </a>
-              ))}
+              {repos.filter(r=>({All:true,Private:r.private,Public:!r.private,Indexed:!r.partial,Incomplete:r.partial})[filter]).map(repo=>
+                <RepositoryControls key={repo.id+String(repo.permission)} repo={repo}
+                  retry={()=>scanGithub(repo.id)} save={prefs=>githubAction("PATCH",repo.id,prefs)}/>)}
             </CompactList>
           </div>
         )}
@@ -837,7 +877,7 @@ export default function Home() {
             {jobs.filter((job) => job.id === selectedJob).map((job) => {
               const match = matches[job.id];
               return <Fragment key={job.id}><div className="panel"><p className="eyebrow">SELECTED OPPORTUNITY</p>
-                <button className="secondary" onClick={()=>archive("jobs",job.id,!job.archived)}>{job.archived?"Restore":"Archive"}</button><h2>{job.title}</h2><h3>{job.company} · {job.location}</h3><div className="chip-row">{job.requirements.map((skill) => <span key={skill}>{skill}</span>)}</div><div className="form-actions"><ActionButton className="primary" action={generateAIResumes} pending="Generating AI Resumes…" onError={setNotice}><Sparkles size={17}/> Generate AI Resumes</ActionButton>{job.applyUrl && <a className="secondary" href={job.applyUrl} target="_blank"><ActionIcon name="external"/>Open application</a>}<ActionButton className="secondary" action={() => saveApplication(job.id)} pending="Saving…" onError={setNotice}><ActionIcon name="bookmark"/> Save application</ActionButton></div></div>
+                <button className="secondary" onClick={()=>archive("jobs",job.id,!job.archived)}>{job.archived?"Restore":"Archive"}</button><h2>{job.title}</h2><h3>{job.company} · {job.location}</h3><div className="chip-row">{job.requirements.map((skill) => <span key={skill}>{skill}</span>)}</div><div className="form-actions"><ActionButton className="primary" action={()=>generateAIResumes(job.id)} pending="Generating AI Resumes…" onError={setNotice}><Sparkles size={17}/> Generate AI Resumes</ActionButton>{job.applyUrl && <a className="secondary" href={job.applyUrl} target="_blank"><ActionIcon name="external"/>Open application</a>}<ActionButton className="secondary" action={() => saveApplication(job.id)} pending="Saving…" onError={setNotice}><ActionIcon name="bookmark"/> Save application</ActionButton></div></div>
               {match && <div className="match-layout">
                 <div className="score-card">
                   <div className="score-ring" style={{ "--score": `${(match.score ?? 0) * 3.6}deg` } as React.CSSProperties}>
@@ -878,7 +918,7 @@ export default function Home() {
               <AIComparisonPanel
                 result={aiGenerationResult}
                 generating={aiGenerating}
-                onRegenerate={generateAIResumes}
+                onRegenerate={()=>generateAIResumes()}
                 onPreview={(versionId) => {
                   const found = resumes.find((r) => r.id === versionId);
                   if (found) previewResume(found).catch((err) => setNotice(err instanceof Error ? err.message : "Preview failed"));
@@ -899,6 +939,7 @@ export default function Home() {
                     <option value="">Choose a job</option>
                     {jobs.filter(job=>!job.archived).map((job) => <option value={job.id} key={job.id}>{job.title} — {job.company}</option>)}
                   </select>
+                  <ActionButton className="secondary" action={generateResume} pending="Generating…" onError={setNotice} disabled={!selectedJob}>Generate locally</ActionButton>
                   <ActionButton className="primary" action={generateAIResumes} pending="Generating AI Resumes…" onError={setNotice} disabled={!selectedJob}>
                     <Sparkles size={17}/> Generate AI Resumes
                   </ActionButton>
@@ -914,13 +955,13 @@ export default function Home() {
               <details>
                 <summary>Review projects and skills before generating</summary>
                 <fieldset><legend>Projects · choose up to four</legend>
-                  {repos.map(repo => <label key={repo.id}><input type="checkbox" name="repo" value={repo.id}
-                    defaultChecked={matches[selectedJob].relevantProjects.includes(repo.name)} /> {repo.name}</label>)}
+                  {repos.filter(r=>eligible(r,true)).map(repo => <label key={repo.id}><input type="checkbox" name="repo" value={repo.id}
+                    defaultChecked={matches[selectedJob].relevantProjectIds.includes(repo.id)} /> {repo.name} {repo.private && "· Private"}</label>)}
                 </fieldset>
                 <fieldset><legend>Skills · choose up to 24</legend>
-                  {[...new Set([...matches[selectedJob].matched, ...profile.skills])].map(skill =>
+                  {[...new Set([...matches[selectedJob].resumeSkills, ...profile.skills])].map(skill =>
                     <label key={skill}><input type="checkbox" name="skill" value={skill}
-                      defaultChecked={matches[selectedJob].matched.slice(0,14).includes(skill)} /> {skill}</label>)}
+                      defaultChecked={matches[selectedJob].resumeSkills.slice(0,14).includes(skill)} /> {skill}</label>)}
                 </fieldset>
               </details>
             </form>}
@@ -936,7 +977,8 @@ export default function Home() {
                     <small>{new Date(resume.updatedAt ?? resume.createdAt).toLocaleString()}</small>
                     <button className="secondary" onClick={()=>setEditing({id:resume.id,title:resume.content.title,
                       summary:resume.content.summary ?? "",experience:resume.content.experience ?? [],
-                      bullets:resume.content.projects.map(project=>project.bullets?.length?project.bullets:[project.description]),
+                      privateTitles:resume.content.projects.map(p=>p.private?p.name:null),
+                      bullets:resume.content.projects.map(project=>project.private?project.bullets??[]:project.bullets?.length?project.bullets:[project.description]),
                       order:resume.content.order ?? sections})}>Edit copy</button>
                     <button className="secondary" onClick={()=>archive("resume",resume.id,true)}>Archive</button>
                     {!!resume.content.unsupportedClaims?.length && <details>
@@ -947,7 +989,7 @@ export default function Home() {
                       <details className="resume-projects">
                         <summary>Projects and skills ({resume.content.projects.length})</summary>
                         {resume.content.projects.map((project) => (
-                          <p key={project.url}>
+                          <p key={project.repositoryId ?? project.url}>
                             <strong>{project.name}</strong>
                             <small>{project.skills?.join(", ")}</small>
                             {project.relevancePoints !== undefined && <small>{project.relevancePoints} ranking points · {[...(project.coverage ?? []), ...(project.evidence ?? [])].join(", ") || "Repository metadata or saved bullets"}</small>}
@@ -1006,7 +1048,16 @@ export default function Home() {
             <button className="resume-preview-close" aria-label="Close resume preview" onClick={() => setPreview(null)}><ActionIcon name="close"/></button>
           </header>
           <div className="resume-preview-image-wrap"><iframe src={preview.url} title={preview.title+" PDF preview"} style={{width:"100%",height:"65vh",border:0}}/></div>
-          <DownloadActions onExport={(format) => exportResume(preview.resumeId, format)} />
+          <div style={{maxHeight:"22vh",overflowY:"auto",paddingInline:18}}>
+            {resumes.find(r=>r.id===preview.resumeId)?.content.projects.filter(p=>p.private).map(p=>
+              <article key={p.repositoryId} style={{overflowWrap:"anywhere"}}>
+                <strong>Private · {p.name}</strong>
+                <p>{p.skills?.join(", ")}</p>
+                {p.bullets?.map(line=><p key={line}>{line}</p>)}
+                <small>{p.url ? p.url+" · Recruiters may lack access" : "Repository link hidden"}</small>
+              </article>)}
+            <DownloadActions onExport={(format) => exportResume(preview.resumeId, format)} />
+          </div>
         </section>
       </div>}
     </main>
@@ -1111,7 +1162,7 @@ function PanelTitle({ title, action, onAction }: { title: string; action?: strin
   return <div className="panel-title"><h3>{title}</h3>{action && (onAction ? <button onClick={onAction}>{action}<ChevronRight size={14}/></button> : <small>{action}</small>)}</div>;
 }
 function Field({ label, value, onChange, secret }: { label: string; value: string; onChange: (v: string) => void; secret?: boolean }) {
-  return <label className="field">{label}<input type={secret ? "password" : "text"} value={value} onChange={(e) => onChange(e.target.value)}/></label>;
+  return <label className="field">{label}<input autoComplete={secret?"new-password":undefined} type={secret ? "password" : "text"} value={value} onChange={(e) => onChange(e.target.value)}/></label>;
 }
 function EmptyState({ text }: { text: string }) { return <div className="empty-state"><div className="empty-icon"><Plus size={18}/></div><p>{text}</p></div>; }
 function JobRow({ job, match, onOpen }: { job: Job; match?: Match; onOpen: () => void }) {

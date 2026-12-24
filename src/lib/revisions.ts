@@ -1,5 +1,5 @@
 export const sections=["Summary","Education","Skills","Experience","Projects","Achievements and Certifications"];
-export type Revision = {id:string;title:string;summary:string;experience:string[];bullets:string[][];order:string[]};
+export type Revision = {privateTitles?:(string|null)[];id:string;title:string;summary:string;experience:string[];bullets:string[][];order:string[]};
 export type Archive = {id:string;archived:boolean};
 function validId(id:unknown){return typeof id==="string" && /^[\w-]{1,128}$/.test(id)}
 export function isArchive(value:unknown):value is Archive{
@@ -14,6 +14,8 @@ export function isRevision(value:unknown):value is Revision|Archive{
   const item=value as Revision;
   return !!item && validId(item.id) && typeof item.title==="string" && !!item.title.trim() && item.title.length<=300 &&
     typeof item.summary==="string" && item.summary.length<=3000 && lines(item.experience) &&
+    (item.privateTitles===undefined || (Array.isArray(item.privateTitles) && item.privateTitles.length<=4 &&
+      item.privateTitles.every(title=>title===null || (typeof title==="string" && title.length<=100)))) &&
     Array.isArray(item.bullets) && item.bullets.length<=4 && item.bullets.every(lines) &&
     Array.isArray(item.order) && item.order.length===sections.length && sections.every(name=>item.order.includes(name));
 }

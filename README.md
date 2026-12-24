@@ -13,7 +13,7 @@
 ## What it does
 
 - **Build a career profile** with skills, experience, education, and links; import profile text from PDF or DOCX resumes.
-- **Review GitHub evidence** by scanning public repository languages, metadata and selected files.
+- **Review GitHub evidence** by scanning public and authorized private repository metadata, languages and selected files.
 - **Compare a role to your profile** using recognized skills from the job description, with matched, missing, and mandatory requirements shown.
 - **Prioritize relevant projects** using job-skill overlap and role-specific signals, then include up to four projects in a tailored resume.
 - **Review before exporting** with a generated resume preview; download a PDF or its LaTeX source.
@@ -95,7 +95,16 @@ Open [http://localhost:3000](http://localhost:3000).
 npm run build
 ```
 
-GitHub scanning accepts a username and an optional personal access token in the app. Tokens are sent to the server for the scan and are not saved to the workspace.
+### Private GitHub repositories
+
+1. Generate a 32-byte key with `openssl rand -base64 32`. Save the result as `GITHUB_TOKEN_KEY` in your untracked `.env.local` and in Vercel Project Settings → Environment Variables for the target server environment. Use a different key for each isolated database. Keep it stable across deployments and never use a `NEXT_PUBLIC_` prefix. Redeploy after configuration changes. Losing or changing this key requires users to reconnect.
+2. Use the existing Supabase workspace migration and row-level policies. No additional SQL is needed. Each workspace stores repository preferences keyed by GitHub ID, a sync timestamp, and an AES-256-GCM encrypted token with a fresh nonce bound to the signed-in user ID. The workspace API returns connection status only. Public scans work without the key.
+3. In GitHub Intelligence, enter the GitHub username and an expiring fine-grained personal access token with read access to Metadata and Contents on the desired repositories. Scanning validates the account at `GET /user`, combines paginated `GET /user/repos` results with `GET /users/{username}/repos`, and saves the connection on success. Replace a token by scanning with a new one. Removing a token clears private records and removes those projects from saved versions.
+4. Verify counts against the authorized repositories after refreshing and signing in again. Check the incomplete filter and retry failed scans. Indexing samples up to six eligible files per repo with four workers and an 18-second scheduling window. A missing README is allowed. A successful scan means discovery completed, even if some indexing remains incomplete.
+5. Confirm a new private project is excluded. Enable manual inclusion, save an approved title and description, and select it in Resume Studio. Enable automatic selection to test a matching job. Private project text is assembled locally after external AI calls. Provider evaluations reflect the public input. Review any custom text for accuracy and confidentiality yourself.
+6. Preview PDF and LaTeX exports with links off and on. After changing permissions, regenerate the version. Revoke repository access and rescan to confirm removal. Access is checked again for selected private projects at generation, preview and download. Job matches use the last synchronized workspace between scans.
+
+Run `node --test tests/*.mjs`, `npx tsc --noEmit`, `npm run lint` and `npm run build` before release. Tests use simulated GitHub and workspace responses.
 
 ## Data and privacy
 

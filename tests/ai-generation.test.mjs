@@ -4,7 +4,6 @@ import { GroqProvider } from "../src/lib/ai/providers/groq.ts";
 import { GeminiProvider } from "../src/lib/ai/providers/gemini.ts";
 import { parseAndValidateResumeOutput } from "../src/lib/ai/schemas.ts";
 import { validateResumeAgainstEvidence } from "../src/lib/ai/evidence-validator.ts";
-import { evaluateResume } from "../src/lib/ai/resume-evaluator.ts";
 import { runDualResumeGeneration } from "../src/lib/ai/orchestrator.ts";
 import { buildGenerationContext } from "../src/lib/ai/prompts.ts";
 import { sanitizeUntrustedRepoText } from "../src/lib/project-evidence.ts";

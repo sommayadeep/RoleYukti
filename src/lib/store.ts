@@ -41,6 +41,12 @@ export type ProjectEvidenceRecord = {
 };
 
 export type Repository = {
+  private?: boolean;
+  owner?: string;
+  defaultBranch?: string;
+  indexError?: string;
+  permission?: string;
+  sharing?: import("./project-privacy").Sharing;
   findings?: import("./evidence").Finding[];
   sha?: string;
   pending?: string[];
@@ -90,6 +96,7 @@ export type Match = {
   categoryScores: { label: string; score: number | null }[];
   matched: string[];
   missing: string[];
+  relevantProjectIds?: number[];
   relevantProjects: string[];
   eligibilityFlags: string[];
 };
@@ -120,6 +127,7 @@ export type ResumeVersion = {
 };
 
 export type Data = {
+  github?: { login: string; sealed?: string; syncedAt: string };
   profile: CareerProfile;
   repositories: Repository[];
   jobs: Job[];

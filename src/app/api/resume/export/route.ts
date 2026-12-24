@@ -1,9 +1,12 @@
+import { previewReceipt } from "@/lib/token-crypto";
+import { checkAccess } from "@/lib/github-access";
+import { reviewProjects } from "@/lib/project-privacy";
 import {requestStatus} from "@/lib/request-limit";
 import { NextRequest, NextResponse } from "next/server";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { TexEngine, unpackTarGz } from "glyphtex-engine";
-import { readData } from "@/lib/store";
+import { readWorkspace } from "@/lib/store";
 import { buildResumeLatex, type ResumeContent } from "@/lib/resume-latex";
 import { getAuthenticatedClient, privateJson, privateResponse } from "@/lib/supabase/server";
 import { isResumeExportBody, readJsonBody } from "@/lib/api-validation";
@@ -50,12 +53,20 @@ export async function POST(request: NextRequest) {
   if (!parsed.ok) return privateJson({ error: parsed.error }, { status: parsed.status });
   const { resumeId, format } = parsed.value;
 
-  const data = await readData(auth.supabase, auth.userId);
+  const workspace = await readWorkspace(auth.supabase, auth.userId);
+  const {data} = workspace;
   const resume = data.resumeVersions.find((item) => item.id === resumeId);
   if (!resume) return privateJson({ error: "Resume not found" }, { status: 404 });
   const content = resume.content as ResumeContent;
+  if (!reviewProjects(content.projects,data.repositories))
+    return privateJson({error:"Project permissions changed. Generate a new version."},{status:409});
+  const denied = await checkAccess(auth,workspace,content.projects);
+  if (denied) return denied;
   const source = buildResumeLatex(content);
   if(source.length>120000) return privateJson({error:"Reduce the draft length before exporting."},{status:413});
+  const receipt = content.projects.some(p=>p.private) ? previewReceipt(auth.userId,resumeId,source) : "";
+  if (format !== "preview" && receipt && request.headers.get("X-Reviewed-Resume") !== receipt)
+    return privateJson({error:"Review private projects before downloading."},{status:400});
   const filename = (content.profile.name || "roleyukti-resume")
     .normalize("NFKD")
     .replace(/[^a-zA-Z0-9_-]+/g, "-")
@@ -79,6 +90,7 @@ export async function POST(request: NextRequest) {
 
     return privateResponse(new NextResponse(Buffer.from(output.pdf), {
       headers: {
+        ...(format==="preview" && receipt ? {"X-Reviewed-Resume":receipt} : {}),
         "Content-Type": "application/pdf",
         "Content-Disposition": `${format==="preview"?"inline":"attachment"}; filename="${filename}.pdf"`,
       },

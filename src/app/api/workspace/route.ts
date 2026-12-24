@@ -12,10 +12,12 @@ export async function GET() {
   const jobs = data.jobs.map(reanalyseJob);
   const matches = Object.fromEntries(jobs.map((job) => [
     job.id,
-    calculateMatch(data.profile, data.repositories, job),
+    {...calculateMatch(data.profile, data.repositories, job),
+      resumeSkills:calculateMatch(data.profile,data.repositories.filter(r=>!r.private),job).matched},
   ]));
   const resumes = data.resumeVersions;
   return versionedJson({
+    connection: {login:data.github?.login, saved:Boolean(data.github?.sealed), syncedAt:data.github?.syncedAt},
     profile: data.profile,
     repositories: data.repositories,
     jobs,

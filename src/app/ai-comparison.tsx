@@ -81,8 +81,8 @@ function CandidateCard({
           Selected Projects ({output.projects.length})
         </div>
         <ul className="space-y-1.5">
-          {output.projects.map((p) => (
-            <li key={p.name} className="text-xs text-slate-700 bg-slate-50 rounded-md p-2 border border-slate-100">
+          {output.projects.map((p,index) => (
+            <li key={index} className="text-xs text-slate-700 bg-slate-50 rounded-md p-2 border border-slate-100">
               <div className="font-medium text-slate-900">{p.name}</div>
               <div className="text-slate-600 mt-0.5 line-clamp-2">{p.bullets[0]}</div>
             </li>

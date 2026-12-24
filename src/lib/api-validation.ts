@@ -10,7 +10,7 @@ export type ProfilePatch = Partial<Omit<CareerProfile, "links">> & {
   links?: Partial<CareerProfile["links"]>;
 };
 
-export type GitHubScanBody = { username: string; token?: string };
+export type GitHubScanBody = { username: string; token?: string; retry?: number | "incomplete" };
 export type RepositoryBulletUpdate = { repositoryId: number; bullets: string[] };
 export type JobCreateBody = {
   title?: string;
@@ -225,9 +225,10 @@ export function isProfilePatch(value: unknown): value is ProfilePatch {
 }
 
 export function isGitHubScanBody(value: unknown): value is GitHubScanBody {
-  if (!isRecord(value) || !hasOnlyKeys(value, ["username", "token"])) return false;
+  if (!isRecord(value) || !hasOnlyKeys(value, ["username", "token", "retry"])) return false;
   if (!isBoundedString(value.username, 39, false) ||
     !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value.username)) return false;
+  if (value.retry !== undefined && value.retry !== "incomplete" && !Number.isSafeInteger(value.retry)) return false;
   return !Object.hasOwn(value, "token") || isBoundedString(value.token, 500);
 }
 

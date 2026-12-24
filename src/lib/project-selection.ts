@@ -1,3 +1,4 @@
+import { eligible, projectTitle } from "./project-privacy.ts";
 import { evidenceFor } from "./evidence.ts";
 import type { Job, Repository } from "./store";
 
@@ -40,7 +41,7 @@ function projectSkills(repo: Repository, job: Job) {
 }
 
 function getProjectBullets(repo: Repository) {
-  const saved = evidenceFor(repo).bullets;
+  const saved = repo.private ? [] : evidenceFor(repo).bullets;
   if (saved.length) return saved.slice(0, 3);
   const evidence=evidenceFor(repo);
   const implemented=evidence.records.filter(item=>item.source==="implementation");
@@ -51,7 +52,8 @@ function getProjectBullets(repo: Repository) {
     }
     return [...new Set(implemented.map(item=>item.skill))].slice(0,2).map(skill=>`Uses ${skill} in the project source.`);
   }
-  if(evidence.skills.length) return [];
+  if(evidence.skills.length) return repo.private
+    ? ["Uses " + new Intl.ListFormat("en").format(evidence.skills.slice(0,3)) + "."] : [];
   if(evidence.description) {
     const scope=evidence.description.match(/\b(flight management|cpu scheduling|e-commerce|car rental|fleet management|checkout|web dashboard|booking|order management|inventory management|forecasting|web application)\b/i);
     return scope ? ["Project focus · "+scope[0].toLowerCase()] : [];
@@ -126,7 +128,7 @@ function scoreRepository(repo: Repository, job: Job, manual: boolean) {
 
 export function selectResumeProjects(repositories: Repository[], selectionJob: Job, limit = 4, manual = false) {
   const candidates: Candidate[] = repositories
-    .filter((repo) => repo.url)
+    .filter((repo) => repo.url && eligible(repo,manual))
     .map((repo) => scoreRepository(repo, selectionJob, manual))
     .filter((candidate): candidate is Candidate => candidate !== undefined);
 
@@ -145,7 +147,10 @@ export function selectResumeProjects(repositories: Repository[], selectionJob: J
       (item.repo.description===next.repo.description && item.coverage.join()===next.coverage.join() &&
        item.bullets.join()===next.bullets.join()))) continue;
     next.incremental=next.coverage.filter(signal=>!covered.has(signal));
-    if(!manual && next.coverage.length && next.coverage.some(skill=>selectionJob.requirements.includes(skill)) && !next.incremental.length &&
+    const jobText = [selectionJob.title,selectionJob.description].join(" ").toLowerCase();
+    const relevantDomain = projectDomains.some(({pattern}) =>
+      jobText.match(pattern) && next.repo.description.toLowerCase().match(pattern));
+    if(!manual && !relevantDomain && next.coverage.length && next.coverage.some(skill=>selectionJob.requirements.includes(skill)) && !next.incremental.length &&
       chosen.some(item=>item.coverage.length && item.coverage.every(signal=>next.coverage.includes(signal))) &&
       !projectDomains.some(({pattern})=>next.repo.description.toLowerCase().match(pattern) &&
         !chosen.some(item=>item.repo.description.toLowerCase().match(pattern)))) continue;
@@ -153,15 +158,19 @@ export function selectResumeProjects(repositories: Repository[], selectionJob: J
     for (const signal of next.coverage) covered.add(signal);
   }
   return chosen.map(({ repo, bullets, score, coverage, incremental }) => ({
-      incremental,
-      coverage,
+      repositoryId: repo.id,
+      ...(repo.private ? { private: true, permission: repo.permission } : {}),
+      incremental: repo.private ? [] : incremental,
+      coverage: repo.private ? [] : coverage,
       relevancePoints: score,
-      evidence: evidenceFor(repo).records.filter(item=>item.strength==="direct").map(item=>item.skill+" · "+item.explanation),
-      name: repo.name,
+      evidence: repo.private ? [] : evidenceFor(repo).records.filter(item=>item.strength==="direct").map(item=>item.skill+" · "+item.explanation),
+      name: projectTitle(repo),
       description: "",
-      skills: projectSkills(repo, selectionJob),
-      bullets,
-      url: repo.url,
+      skills: repo.private && !repo.sharing?.details ? [] : projectSkills(repo, selectionJob),
+      bullets: !repo.private ? bullets : !repo.sharing?.details ? [] :
+        repo.sharing.description.trim() ? [repo.sharing.description.trim()] :
+        evidenceFor(repo).skills.length ? bullets : [],
+      url: repo.private && !repo.sharing?.link ? "" : repo.url,
       linkLabel: "GitHub",
     }));
 }

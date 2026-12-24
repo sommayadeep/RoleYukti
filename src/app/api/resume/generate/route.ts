@@ -1,3 +1,4 @@
+import { checkAccess } from "@/lib/github-access";
 import { NextRequest } from "next/server";
 import { runDualResumeGeneration } from "@/lib/ai/orchestrator";
 import type { EvaluatedCandidateResume } from "@/lib/ai/types";
@@ -88,26 +89,47 @@ export async function POST(request: NextRequest) {
     : data.repositories;
 
   const selectedProjects = selectResumeProjects(candidateRepos, job, 4, Boolean(repositoryIds));
-  const selectedNames = new Set(selectedProjects.map((p) => p.name));
-  const shortlistedRepos = candidateRepos.filter((r) => selectedNames.has(r.name));
+  if (repositoryIds && selectedProjects.length !== repositoryIds.length)
+    return privateJson({error:"Check project permissions and evidence."},{status:400});
+  const denied = await checkAccess(auth,versioned.workspace,selectedProjects);
+  if (denied) return denied;
+  const publicIds = new Set(selectedProjects.filter(p=>!p.private).map(p=>p.repositoryId));
+  const shortlistedRepos = candidateRepos.filter(r=>!r.private && publicIds.has(r.id));
 
   const generation = await runDualResumeGeneration({
     profile: data.profile,
     job,
-    match,
+    match:calculateMatch(data.profile,shortlistedRepos,job),
+    bypassCache:true,
     shortlistedRepos,
   });
 
+  // Merge locally after provider calls. Keep the ranked order and immutable IDs.
+  function mergeProjects(version: ResumeVersion) {
+    const generated = version.content.projects as ResumeProject[];
+    version.content.projects = selectedProjects.map(p => {
+      const draft = generated.find(g=>g.url===p.url && g.name===p.name);
+      return p.private || !draft ? p : {...draft,repositoryId:p.repositoryId};
+    });
+    return version;
+  }
   const createdVersions: ResumeVersion[] = [];
   if (generation.alternative) {
-    const altVersion = toResumeVersion(generation.alternative, generation.generationId, job, match, data);
+    const altVersion = mergeProjects(toResumeVersion(generation.alternative, generation.generationId, job, match, data));
     data.resumeVersions.unshift(altVersion);
     createdVersions.push(altVersion);
   }
-  const recVersion = toResumeVersion(generation.recommended, generation.generationId, job, match, data);
+  const recVersion = mergeProjects(toResumeVersion(generation.recommended, generation.generationId, job, match, data));
   data.resumeVersions.unshift(recVersion);
   createdVersions.push(recVersion);
 
+  for (const candidate of [generation.recommended,generation.alternative]) {
+    if (!candidate) continue;
+    const version = createdVersions.find(v=>v.id===candidate.id)!;
+    candidate.output.projects = (version.content.projects as ResumeProject[]).map(p=>({
+      name:p.name,githubUrl:p.url,skills:p.skills ?? [],bullets:p.bullets ?? [],evidenceReferences:p.evidence ?? []
+    }));
+  }
   const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
   if (!saved.ok) return saved.response;
 

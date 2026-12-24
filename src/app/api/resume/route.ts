@@ -1,3 +1,5 @@
+import { validSharing, reviewProjects } from "@/lib/project-privacy";
+import { checkAccess } from "@/lib/github-access";
 import {isRevision} from "@/lib/revisions";
 import type {ResumeProject} from "@/lib/resume-latex";
 import { tailor, reviewClaims } from "@/lib/tailor";
@@ -33,11 +35,13 @@ export async function POST(request: NextRequest) {
   const savedJob = data.jobs.find((item) => item.id === jobId);
   if (!savedJob) return privateJson({ error: "Job not found" }, { status: 404 });
   const job = reanalyseJob(savedJob);
-  const match = calculateMatch(data.profile, data.repositories, job);
+  const match = calculateMatch(data.profile, data.repositories.filter(r=>!r.private), job);
   data.matches[jobId] = match;
   const { repositoryIds, skills } = parsed.value;
   const repositories = repositoryIds ? data.repositories.filter(repo => repositoryIds.includes(repo.id)) : data.repositories;
   const projects = selectResumeProjects(repositories, job, 4, Boolean(repositoryIds));
+  const denied = await checkAccess(auth,versioned.workspace,projects);
+  if (denied) return denied;
   const allowed = new Set([...match.matched, ...data.profile.skills]);
   if ((repositoryIds && projects.length !== repositoryIds.length) || skills?.some(skill => !allowed.has(skill))) {
     return privateJson({ error: "Choose indexed projects with evidence and saved skills." }, { status: 400 });
@@ -88,8 +92,21 @@ export async function PATCH(request:NextRequest){
   } else {
     const projects=original.content.projects as ResumeProject[];
     if(!Array.isArray(projects) || projects.length!==edit.bullets.length) return privateJson({error:"Project list changed"},{status:409});
+    const repos = result.workspace.data.repositories;
+    if (!reviewProjects(projects,repos))
+      return privateJson({error:"Permissions changed. Generate a new version."},{status:409});
+    for (const [i,project] of projects.entries()) {
+      if (!project.private) continue;
+      const sharing = repos.find(r=>r.id===project.repositoryId)?.sharing;
+      const title = (edit.privateTitles?.[i] ?? project.name).trim();
+      const description = edit.bullets[i].join(" ").trim();
+      if (!title || !sharing || (!sharing.details && description) || !validSharing({...sharing,title,description}))
+        return privateJson({error:"Review the private title and description. Enable details first and omit sensitive text and links."},{status:400});
+    }
     const content={...original.content,title:edit.title.trim(),summary:edit.summary,experience:edit.experience,
-      order:edit.order,projects:projects.map((project,index)=>({...project,description:"",bullets:edit.bullets[index]}))};
+      order:edit.order,projects:projects.map((project,index)=>({...project,
+        name:project.private ? (edit.privateTitles?.[index] ?? project.name).trim() : project.name,
+        description:"",bullets:edit.bullets[index]}))};
     const revised={...content,unsupportedClaims:reviewClaims(content as unknown as import("@/lib/resume-latex").ResumeContent)};
     if(list.some(item=>!item.archived && item.jobId===original.jobId && isDeepStrictEqual(item.content,revised))){
       return versionedJson({duplicate:true},result.workspace.revision);

@@ -185,3 +185,20 @@ For rollback, disable the flag and redeploy before reverting the application. Le
 - `supabase/migrations/20261220000000_request_limits.sql` (new)
 - `tests/engineering.test.mjs` (new)
 - `tests/roles.test.mjs` (new)
+
+## Private GitHub project verification
+
+The original scanner always listed `/users/{username}/repos`. A mocked authenticated scan returned only the 32 public rows. The form cleared the credential after a scan and the server had no persistent connection. A 100-request authenticated budget, 18-second scheduling limit and swallowed indexing errors could produce many incomplete records. The previous workspace did not capture the individual causes of the 19 reported failures.
+
+The new regression suite in `tests/private-projects.test.mjs` uses mocked GitHub endpoints, isolated workspace fixtures and actual GlyphTeX PDF compilation. Run `node --test tests/*.mjs`. The 32-public plus one-private case is a fixture. It does not verify production account access.
+
+### Implementation map
+
+- `src/lib/github-scan.ts`, `source-evidence.ts` and `github-access.ts` handle discovery, metadata, bounded indexing, retries and authorization checks.
+- `src/lib/store.ts`, `token-crypto.ts`, `api-validation.ts` and `project-privacy.ts` define persistence, encrypted connection data, preview receipts and sharing rules. Existing user-scoped JSONB rows require no new migration.
+- `src/app/api/github/route.ts`, `github/token/route.ts` and `workspace/route.ts` handle scanning, preferences, connection management and workspace refresh.
+- `src/lib/match.ts`, `project-selection.ts`, `ai/orchestrator.ts`, `resume-latex.ts` and `revisions.ts` handle selection, public provider inputs and resume data.
+- `src/app/api/resume/route.ts`, `resume/generate/route.ts` and `resume/export/route.ts` enforce sharing during generation, editing, preview and download.
+- `src/app/page.tsx`, `repository-controls.tsx`, `ai-comparison.tsx` and `version-editor.tsx` expose settings, selection and preview. The AI test suite also drops an unused import.
+
+Follow the README deployment and manual checks with an authorized account. A valid token can only discover repositories GitHub makes visible to that token. Verify organization approval separately. Authorization changes are detected on sync or selected private project checks. There is no background polling. Previously downloaded files are outside the application's control.

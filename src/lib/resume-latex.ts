@@ -3,6 +3,9 @@ import {categoryFor,uniqueSkills} from "./skill-matcher.ts";
 import type { CareerProfile } from "./store";
 
 export type ResumeProject = {
+  private?: boolean;
+  repositoryId?: number;
+  permission?: string;
   name: string;
   description: string;
   bullets?: string[];
