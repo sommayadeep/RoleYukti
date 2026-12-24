@@ -3,6 +3,7 @@ import {
   readWorkspace,
   WorkspaceConflictError,
   writeWorkspace,
+  workspaceForCommit,
   type Workspace,
 } from "@/lib/store";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -52,10 +53,11 @@ export async function readWorkspaceForMutation(
 export async function commitWorkspace(
   supabase: SupabaseClient,
   userId: string,
-  workspace: Workspace
+  workspace: Workspace,
+  operation?: "change-github-credential"
 ): Promise<CommitResult> {
   try {
-    const revision = await writeWorkspace(supabase, userId, workspace.data, workspace.revision);
+    const revision = await writeWorkspace(supabase, userId, workspaceForCommit(workspace,operation === "change-github-credential"), workspace.revision);
     return { ok: true, revision };
   } catch (error) {
     if (error instanceof WorkspaceConflictError) {

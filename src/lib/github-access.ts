@@ -27,7 +27,7 @@ export async function checkAccess(auth:{userId:string;supabase:SupabaseClient}, 
   } catch(error) {
     if (!(error instanceof GitHubScanError && error.status===401))
       return privateJson({error:"Cannot verify private project access. Check the connection and retry."},{status:503});
-    delete data.github;
+    if (data.github) data.github.rejected = true;
     for (const r of data.repositories) if (r.private) revoked.add(r.id);
   }
   if (revoked.size) {

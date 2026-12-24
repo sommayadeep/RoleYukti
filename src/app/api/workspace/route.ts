@@ -1,3 +1,4 @@
+import { connectionStatus } from "@/lib/github-connection";
 import { reanalyseJob, calculateMatch } from "@/lib/match";
 import { getAuthenticatedClient } from "@/lib/supabase/server";
 import { versionedJson } from "@/lib/workspace-version";
@@ -17,7 +18,7 @@ export async function GET() {
   ]));
   const resumes = data.resumeVersions;
   return versionedJson({
-    connection: {login:data.github?.login, saved:Boolean(data.github?.sealed), syncedAt:data.github?.syncedAt},
+    connection: connectionStatus(data.github,auth.userId),
     profile: data.profile,
     repositories: data.repositories,
     jobs,

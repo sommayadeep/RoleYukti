@@ -100,7 +100,7 @@ export default function Home() {
   const workspaceVersion = useRef<string | null>(null);
   const [tab, setTab] = useState("Dashboard");
   const [profile, setProfile] = useState<Profile>(emptyProfile);
-  const [connection,setConnection]=useState<{saved?:boolean;login?:string;syncedAt?:string}>({});
+  const [connection,setConnection]=useState<{saved?:boolean;needsUpdate?:boolean;login?:string;syncedAt?:string}>({});
   const [filter,setFilter]=useState("All");
   const [repos, setRepos] = useState<Repo[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -111,7 +111,6 @@ export default function Home() {
   const [jobForm, setJobForm] = useState({ title: "", company: "", location: "", workType: "Not specified", applyUrl: "", description: "" });
   const [selectedJob, setSelectedJob] = useState("");
   const [githubUser, setGithubUser] = useState("");
-  const [githubToken, setGithubToken] = useState("");
   const [notice, setNotice] = useState("");
   const [review,setReview]=useState<{source:string;changes:{field:string;value:string|string[];confidence:string}[]} | null>(null);
   const [isUploadingResume, setIsUploadingResume] = useState(false);
@@ -165,7 +164,6 @@ export default function Home() {
     setReady(false);
     setNotice("");
     setGithubUser("");
-    setGithubToken("");
     setPreview(null);
   }, []);
 
@@ -275,6 +273,43 @@ export default function Home() {
     }
   }
 
+  useEffect(() => {
+    if (!ready || !activeOwner || tab !== "GitHub Intelligence") return;
+    const controller = new AbortController();
+    const revision = workspaceVersion.current;
+    async function loadConnection() {
+      try {
+        const response = await fetch("/api/github/token",{cache:"no-store",signal:controller.signal});
+        if (!response.ok) throw new Error();
+        const status = await response.json();
+        if (controller.signal.aborted || activeOwner !== authenticatedUserId.current || revision !== workspaceVersion.current) return;
+        setConnection(status);
+        if (status.saved) setGithubUser(status.login);
+      } catch {
+        if (!controller.signal.aborted) setNotice("Could not refresh GitHub status. Retry Test connection.");
+      }
+    }
+    void loadConnection();
+    return () => controller.abort();
+  },[ready,activeOwner,tab]);
+
+  async function saveGithubToken(input: HTMLInputElement) {
+    const headers = getWorkspaceHeaders();
+    if (!headers) throw new Error("Reload the workspace before saving.");
+    if (!input.value.trim()) throw new Error("Enter a GitHub personal access token.");
+    const response = await fetch("/api/github/token",{
+      method:"PUT", headers,
+      body:JSON.stringify({username:githubUser.trim(),token:input.value.trim()})
+    });
+    if (!response.ok) throw new Error(await responseError(response,"Could not save the GitHub token."));
+    input.value = "";
+    const status = await response.json();
+    if (!updateWorkspaceVersion(response)) return;
+    setConnection(status);
+    setGithubUser(status.login);
+    setNotice("GitHub token saved successfully");
+  }
+
   async function githubAction(method:"PATCH"|"DELETE"|"POST",id?:number,sharing?:Sharing) {
     const headers=getWorkspaceHeaders();
     if (!headers) return;
@@ -284,9 +319,9 @@ export default function Home() {
       });
       if (!response.ok) throw new Error(await responseError(response,"Could not update GitHub settings."));
       const result=await response.json();
-      if (method==="DELETE") setGithubToken("");
+      if (activeOwner!==authenticatedUserId.current) return;
       await refresh();
-      setNotice(result.expired?"Token rejected. Private data removed.":id?"Preferences saved. Generate a new resume.":method==="DELETE"?"Connection removed.":"Connection verified.");
+      setNotice(result.expired?"GitHub rejected the saved token. Update or remove it.":id?"Preferences saved. Generate a new resume.":method==="DELETE"?"Connection removed.":"Connection verified.");
     } catch(error){setNotice(error instanceof Error?error.message:"GitHub request failed.");}
   }
 
@@ -298,7 +333,7 @@ export default function Home() {
       const res = await fetch("/api/github", {
         method: "POST",
         headers,
-        body: JSON.stringify({ username: githubUser, token: githubToken,retry }),
+        body: JSON.stringify({ username: githubUser.trim(),retry }),
       });
       const text = await res.text();
       if (res.ok && !updateWorkspaceVersion(res)) return;
@@ -320,7 +355,6 @@ export default function Home() {
         ...current,
         links: { ...current.links, github: `https://github.com/${githubUser.trim()}` },
       }));
-      setGithubToken("");
       await refresh();
       setNotice(`${data.filter(r=>!r.partial).length} repositories indexed · ${data.filter(repo => repo.partial).length} incomplete. Rescan to retry incomplete records.`);
     } catch (error) {
@@ -787,16 +821,21 @@ export default function Home() {
                   <GitBranch size={17}/> Scan repositories
                 </ActionButton>
               </div>
-              <p>{connection.saved ? "Saved token · @"+connection.login : "Public mode · No saved token"} {connection.syncedAt && " · Last sync "+new Date(connection.syncedAt).toLocaleString()}</p>
-              <details>
-                <summary>{connection.saved ? "Update token" : "Add access token"}</summary>
-                <Field label="Personal access token" value={githubToken} onChange={setGithubToken} secret/>
-                <small>Use a fine-grained token with read-only Metadata and Contents for selected or all repositories. Set an expiration date. Scan to save.</small>
-              </details>
-              {connection.saved && <>
-                <button className="secondary" onClick={()=>githubAction("POST")}>Test connection</button>
-                <button className="secondary" onClick={()=>{if(confirm("Remove the token, private records and their entries in saved resumes?")) void githubAction("DELETE");}}>Remove token</button>
-              </>}
+              <div className="github-connection">
+                <p role="status">
+                  <strong>{connection.saved ? connection.needsUpdate ? "GitHub token saved — Update required" : "GitHub connected — Token saved" : "Public mode · No saved token"}</strong>
+                  {connection.saved && " · @"+connection.login}
+                  {connection.syncedAt && " · Last sync "+new Date(connection.syncedAt).toLocaleString()}
+                </p>
+                {connection.saved && !connection.needsUpdate &&
+                  <small>Scans use your saved token automatically. You don’t need to enter it again.</small>}
+                <GithubTokenField key={activeOwner+String(connection.saved)} saved={Boolean(connection.saved)}
+                  disabled={!githubUser.trim()} save={saveGithubToken} onError={setNotice}/>
+                {connection.saved && <div className="github-actions">
+                  <ActionButton className="secondary" action={()=>githubAction("POST")} pending="Testing…" onError={setNotice}>Test connection</ActionButton>
+                  <button className="secondary" onClick={()=>{if(confirm("Remove the token, private records and their entries in saved resumes?")) void githubAction("DELETE");}}>Remove token</button>
+                </div>}
+              </div>
               <p>{repos.length} accessible · {repos.filter(r=>!r.private).length} public · {repos.filter(r=>r.private).length} private · {repos.filter(r=>!r.partial).length} indexed · {repos.filter(r=>r.partial).length} incomplete</p>
               <select aria-label="Filter repositories" value={filter} onChange={e=>setFilter(e.target.value)}>
                 {["All","Public","Private","Indexed","Incomplete"].map(f=><option key={f}>{f}</option>)}
@@ -1078,6 +1117,43 @@ function CompactList({ title, limit, children }: { title: string; limit: number;
       )}
     </section>
   );
+}
+
+function GithubTokenField({saved,disabled,save,onError}:{
+  saved:boolean;
+  disabled:boolean;
+  save:(input:HTMLInputElement)=>Promise<void>;
+  onError:(message:string)=>void;
+}) {
+  const [editing,setEditing] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  if (saved && !editing) {
+    // This is a fixed visual indicator. It is never submitted or derived from the PAT.
+    return <div className="scan-controls github-token">
+      <label className="field">Personal access token
+        <input key="saved-indicator" type="text" value="••••••••••••" aria-label="Saved personal access token, hidden" readOnly />
+      </label>
+      <button className="secondary" onClick={()=>setEditing(true)}>Update token</button>
+    </div>;
+  }
+
+  async function submit() {
+    if (!input.current) return;
+    await save(input.current);
+    setEditing(false);
+  }
+  return <>
+    <div className="scan-controls github-token">
+      <label className="field">{saved ? "New personal access token" : "Personal access token"}
+        <input key="replacement" ref={input} type="password" autoComplete="new-password" placeholder="Enter your GitHub token" spellCheck={false} maxLength={500}/>
+      </label>
+      <ActionButton className="primary" action={submit} pending="Saving…" onError={onError} disabled={disabled}>
+        Save token
+      </ActionButton>
+      {saved && <button className="secondary" onClick={()=>setEditing(false)}>Cancel</button>}
+    </div>
+    <small>{saved ? "Your current token stays active until the replacement is saved." : "Use an expiring fine-grained token with read-only Metadata and Contents."}</small>
+  </>;
 }
 
 function ActionButton({ action, pending, disabled, className, children, onError }: {

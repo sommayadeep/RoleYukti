@@ -1,5 +1,5 @@
 import { eligible, syncRepositories, validSharing, type Sharing } from "@/lib/project-privacy";
-import { seal, unseal } from "@/lib/token-crypto";
+import { unseal } from "@/lib/token-crypto";
 
 import {requestStatus} from "@/lib/request-limit";
 import { NextRequest } from "next/server";
@@ -32,12 +32,9 @@ export async function POST(request: NextRequest) {
 
   const { username, retry } = parsed.value;
   const data = versioned.workspace.data;
-  const supplied = parsed.value.token?.trim();
-  let token = supplied;
-  let sealed = data.github?.sealed;
+  let token: string | undefined;
   try {
-    if (supplied) sealed = seal(supplied,auth.userId);
-    else if (sealed) token = unseal(sealed,auth.userId);
+    if (data.github?.sealed) token = unseal(data.github.sealed,auth.userId);
   } catch {
     return privateJson({error:"Cannot access saved credentials. Check server GITHUB_TOKEN_KEY or replace the token."},{status:503});
   }
@@ -47,15 +44,15 @@ export async function POST(request: NextRequest) {
   try {
     const repositories = await scanGitHubRepositories(username, token, previous, retry);
     syncRepositories(data,repositories);
-    data.github = {login:username,sealed,syncedAt:new Date().toISOString()};
+    data.github = {login:username,sealed:data.github?.sealed,rejected:false,syncedAt:new Date().toISOString()};
     versioned.workspace.data.profile.links.github = `https://github.com/${username}`;
     const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
     if (!saved.ok) return saved.response;
     return versionedJson(repositories, saved.revision);
   } catch (error) {
     if (error instanceof GitHubScanError) {
-      if (error.status === 401 && !supplied) {
-        delete data.github;
+      if (error.status === 401 && data.github?.sealed) {
+        data.github.rejected = true;
         syncRepositories(data,data.repositories.filter(r=>!r.private));
         const saved = await commitWorkspace(auth.supabase,auth.userId,versioned.workspace);
         if (!saved.ok) return saved.response;

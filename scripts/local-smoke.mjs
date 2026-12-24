@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
+import {randomBytes} from "node:crypto";
+import {seal} from "../src/lib/token-crypto.ts";
 import {sections} from "../src/lib/revisions.ts";
 const base='http://127.0.0.1:42179';
 const rows=new Map();
@@ -32,7 +34,9 @@ function cookie(user){
  return "base64-"+Buffer.from(JSON.stringify(session)).toString("base64url");
 }
 fixture.listen(42180,"127.0.0.1");await once(fixture,"listening");
-const app=spawn(process.execPath,["node_modules/next/dist/bin/next","start","-H","127.0.0.1","-p","42179"],{stdio:"inherit",env:{...process.env,NEXT_PUBLIC_SUPABASE_URL:"http://127.0.0.1:42180",NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:"synthetic-test",ROLEYUKTI_DB_LIMITS:"false"}});
+process.env.GITHUB_TOKEN_KEY=randomBytes(32).toString("base64");
+const startApp=()=>spawn(process.execPath,["node_modules/next/dist/bin/next","start","-H","127.0.0.1","-p","42179"],{stdio:"inherit",env:{...process.env,NEXT_PUBLIC_SUPABASE_URL:"http://127.0.0.1:42180",NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:"synthetic-test",ROLEYUKTI_DB_LIMITS:"false"}});
+let app=startApp();
 try{
  await new Promise(resolve=>setTimeout(resolve,1200));
  assert.equal(app.exitCode,null);
@@ -52,7 +56,18 @@ try{
    await request(path,null,path.includes("/")?"POST":"GET",401,"");
  }
  await request("workspace",null,"GET",401,"expired");
+ for(const method of ["GET","PUT","POST","DELETE"]) await request("github/token",null,method,401,"");
  await request("profile",{name:"Taylor Sample",skills:["Python"]},"PUT");
+ const sealed=seal("synthetic-token","alpha");
+ rows.get("alpha").data.github={login:"octo",sealed};
+ assert.deepEqual(await request("github/token"),{login:"octo",saved:true,needsUpdate:false});
+ assert.equal((await request("github/token",null,"GET",200,"beta")).saved,false);
+ app.kill();
+ await once(app,"exit");
+ app=startApp();
+ await new Promise(resolve=>setTimeout(resolve,1200));
+ assert.equal(app.exitCode,null);
+ assert.deepEqual(await request("github/token"),{login:"octo",saved:true,needsUpdate:false});
  const opportunity={title:"Backend engineer",company:"Example",description:"Python required for building services."};
  const {job}=await request("jobs",opportunity);
  assert.equal((await request("jobs",opportunity)).job.id,job.id);
@@ -62,6 +77,9 @@ try{
  await request("applications",{jobId:job.id,status:"Applied",resumeVersion:resume.id});
  await request("resume",{id:resume.id,title:"Edited",summary:"Manually reviewed",experience:[],bullets:[],order:sections},"PATCH");
  const workspace=await request("workspace");
+ assert.equal(workspace.connection.saved,true);
+ assert.equal(rows.get("alpha").data.github.sealed,sealed);
+ assert.ok(!JSON.stringify(workspace).includes(sealed));
  assert.equal(workspace.resumes.length,2);
  assert.equal(workspace.resumes[0].content.summary,"Manually reviewed");
  assert.equal(workspace.resumes[1].content.summary,resume.content.summary);

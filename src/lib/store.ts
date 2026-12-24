@@ -127,7 +127,7 @@ export type ResumeVersion = {
 };
 
 export type Data = {
-  github?: { login: string; sealed?: string; syncedAt: string };
+  github?: { login: string; sealed?: string; syncedAt?: string; rejected?: boolean };
   profile: CareerProfile;
   repositories: Repository[];
   jobs: Job[];
@@ -137,6 +137,7 @@ export type Data = {
 };
 
 export type Workspace = {
+  originalGitHub: Data["github"];
   data: Data;
   revision: string | null;
 };
@@ -205,8 +206,10 @@ export async function readWorkspace(supabase: SupabaseClient, userId: string): P
     .eq("user_id", userId)
     .maybeSingle();
   if (error) throw new Error(`Could not load your workspace: ${error.message}`);
+  const data = normalizeData(workspace?.data as Partial<Data> | undefined);
   return {
-    data: normalizeData(workspace?.data as Partial<Data> | undefined),
+    originalGitHub: data.github && {...data.github},
+    data,
     revision: workspace?.updated_at ?? null,
   };
 }
@@ -254,4 +257,17 @@ export async function writeWorkspace(
   if (error) throw new Error(`Could not save your workspace: ${error.message}`);
   if (!updated) throw new WorkspaceConflictError();
   return updated.updated_at;
+}
+
+// Normal workspace edits must never replace or drop the credential. The
+// revision check in writeWorkspace also protects against concurrent token edits.
+export function workspaceForCommit(workspace: Workspace, changeCredential = false): Data {
+  const {data, originalGitHub} = workspace;
+  if (changeCredential || !originalGitHub?.sealed) return data;
+  return {...data, github: {
+    ...originalGitHub,
+    ...data.github,
+    login: originalGitHub.login,
+    sealed: originalGitHub.sealed,
+  }};
 }

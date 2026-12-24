@@ -31,6 +31,18 @@ try{
    await evaluate("document.querySelectorAll('nav button')["+i+"].click()");
    await new Promise(resolve=>setTimeout(resolve,170));
    const info=await evaluate("[document.querySelector('h1').textContent,innerWidth,document.documentElement.scrollWidth]");
+   if(info[0]==="GitHub Intelligence"){
+     assert.ok(await evaluate("document.body.innerText.includes('GitHub connected — Token saved')"));
+     const mask="document.querySelector('.github-token input[readonly]')?.value";
+     assert.equal(await evaluate(mask),"••••••••••••");
+     await evaluate("document.querySelector('.github-token button').click()");
+     await new Promise(resolve=>setTimeout(resolve,70));
+     assert.ok(await evaluate("document.querySelector('.github-token').innerText.includes('Save token')"));
+     assert.equal(await evaluate("document.querySelector('input[type=password]').value.length"),0);
+     await evaluate("document.querySelector('.github-token button:last-child').click()");
+     await new Promise(resolve=>setTimeout(resolve,70));
+     assert.equal(await evaluate(mask),"••••••••••••");
+   }
    console.log(info);
    assert.equal(info[1],info[2],info[0]);
  }

@@ -167,7 +167,13 @@
 }
 .compact-workspace .resume-controls { align-items: center; justify-content: space-between }
 .compact-workspace .resume-controls select { height: 44px; text-overflow: ellipsis }
-.scan-controls .field { flex: 1; margin: 0 }
+.scan-controls .field { flex: 1; margin: 0; min-width: 0 }
+.github-connection { margin-block: 16px; padding-block: 14px; border-block: 1px solid #dce5f0 }
+.github-connection p { margin: 0; font-size: 14px; overflow-wrap: anywhere }
+.github-connection small { display: block; margin-top: 6px; color: #50627c; line-height: 1.5 }
+.github-token { margin-top: 14px }
+.github-token input[readonly] { letter-spacing: 3px; color: #166854; background: #f3faf7 }
+.github-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px }
 .compact-workspace summary {
   cursor: pointer;
   color: #36598e;
