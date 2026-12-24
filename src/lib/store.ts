@@ -137,7 +137,7 @@ export type Data = {
 };
 
 export type Workspace = {
-  originalGitHub: Data["github"];
+  original: Data;
   data: Data;
   revision: string | null;
 };
@@ -208,7 +208,7 @@ export async function readWorkspace(supabase: SupabaseClient, userId: string): P
   if (error) throw new Error(`Could not load your workspace: ${error.message}`);
   const data = normalizeData(workspace?.data as Partial<Data> | undefined);
   return {
-    originalGitHub: data.github && {...data.github},
+    original: structuredClone(data),
     data,
     revision: workspace?.updated_at ?? null,
   };
@@ -222,7 +222,8 @@ export async function writeWorkspace(
   supabase: SupabaseClient,
   userId: string,
   data: Data,
-  expectedRevision: string | null
+  expectedRevision: string | null,
+  original?: Data
 ) {
   let updatedAt: string;
   if (expectedRevision) {
@@ -247,6 +248,22 @@ export async function writeWorkspace(
     return inserted.updated_at;
   }
 
+  if (original && typeof supabase.rpc === "function") {
+    const changes = Object.fromEntries(Object.entries(data).filter(([key,value]) =>
+      JSON.stringify(value) !== JSON.stringify(original[key as keyof Data])));
+    const patch = await supabase.rpc("patch_career_workspace", {
+      expected_revision: expectedRevision,
+      changes,
+      remove_github: Boolean(original.github && !data.github),
+    });
+    if (!patch.error) {
+      if (!patch.data) throw new WorkspaceConflictError();
+      return patch.data as string;
+    }
+    // During rolling deployment only, keep the existing revision-guarded writer.
+    if (patch.error.code !== "PGRST202") throw new Error("Could not update workspace fields.");
+  }
+
   const { data: updated, error } = await supabase
     .from("career_workspaces")
     .update({ data, updated_at: updatedAt })
@@ -262,7 +279,7 @@ export async function writeWorkspace(
 // Normal workspace edits must never replace or drop the credential. The
 // revision check in writeWorkspace also protects against concurrent token edits.
 export function workspaceForCommit(workspace: Workspace, changeCredential = false): Data {
-  const {data, originalGitHub} = workspace;
+  const {data, original:{github:originalGitHub}} = workspace;
   if (changeCredential || !originalGitHub?.sealed) return data;
   return {...data, github: {
     ...originalGitHub,

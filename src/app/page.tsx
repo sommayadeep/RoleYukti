@@ -15,7 +15,8 @@ import { extractRequirements } from "@/lib/match";
 import Image from "next/image";
 import { Fragment, useCallback, useDeferredValue, useMemo, useEffect, useRef, useState } from "react";
 import {
-  BriefcaseBusiness, CheckCircle2, ChevronRight, CircleUserRound,
+  Settings, RefreshCw, Search, Funnel, ShieldCheck, ChevronDown, X, Info, CircleX,
+  BriefcaseBusiness, CircleAlert, CheckCircle2, ChevronRight, CircleUserRound,
   GitBranch, LayoutDashboard, ClipboardList, Plus, Sparkles, UploadCloud
 } from "lucide-react";
 import { Sunrise } from "./sunrise";
@@ -33,6 +34,11 @@ type Match = { resumeSkills:string[]; confidenceReason:string; eligibility:{requ
 type Repo = import("@/lib/store").Repository;
 type Application = { originalJobId?:string; appliedAt?: string | null; id: string; jobId: string; status: string; notes: string; resumeVersion: string | null };
 type Resume = { originalJobId?:string; archived?:boolean; updatedAt?:string; id: string; jobId: string; content: { unsupportedClaims?:string[]; experience:string[]; order?:string[]; title: string; summary: string; skills: string[]; missingRequirements: string[]; projects: { private?:boolean; repositoryId?:number; bullets?:string[]; name: string; relevancePoints?: number; coverage?: string[]; evidence?: string[]; skills?: string[]; description: string; url: string }[] }; createdAt: string };
+
+const repoFilters: Record<string,(repo:Repo)=>boolean> = {
+  All:()=>true, Public:r=>!r.private, Private:r=>Boolean(r.private),
+  Indexed:r=>!r.partial, Incomplete:r=>Boolean(r.partial)
+};
 
 const emptyProfile: Profile = {
   name: "", email: "", phone: "", location: "", headline: "", summary: "", education: "",
@@ -54,7 +60,7 @@ function normalizeProfile(profile: Partial<Profile>): Profile {
 
 function mutationError(status: number, message: string | undefined, fallback: string) {
   if (status === 409 || status === 428) {
-    return "Your workspace changed in another request. Reload the page before saving again.";
+    return "Workspace changed. Review the latest changes and retry.";
   }
   return message || fallback;
 }
@@ -81,6 +87,19 @@ function playTouchIcon(event: React.PointerEvent<HTMLElement>) {
   window.setTimeout(() => control.removeAttribute("data-icon-tap"), 900);
 }
 
+function GitHubMark({size=18}:{size?:number}) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 22v-3c-4.5 1.4-4.5-2.5-6.5-3M15 22v-3.8c0-1-.3-1.7-.9-2.2 3.2-.4 6.4-1.6 6.4-7 0-1.4-.5-2.7-1.4-3.6.3-1.2.2-2.4-.2-3.4 0 0-1.3-.4-4 1a11.8 11.8 0 0 0-6 0c-2.7-1.4-4-1-4-1-.4 1-.5 2.2-.2 3.4A5.5 5.5 0 0 0 3.3 9c0 5.4 3.2 6.6 6.5 7-.5.4-.8 1.1-.8 2.1V19"/>
+  </svg>;
+}
+
+function syncTime(value:string) {
+  const date = new Date(value);
+  const today = date.toDateString() === new Date().toDateString();
+  return (today ? "at " : date.toLocaleDateString(undefined,{month:"short",day:"numeric"})+" · ")+
+    date.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
+}
+
 export default function Home() {
   const [authStatus, setAuthStatus] = useState<"loading" | "signed-in" | "signed-out">(
     isSupabaseConfigured() ? "loading" : "signed-out"
@@ -97,10 +116,24 @@ export default function Home() {
   }, [authStatus, showArrival]);
   const [authEmail, setAuthEmail] = useState("");
   const authenticatedUserId = useRef("");
+  const pendingWrite = useRef(false);
+  const githubVersion = useRef<string|null>(null);
+  const loadedProfile = useRef<Profile>(emptyProfile);
   const workspaceVersion = useRef<string | null>(null);
   const [tab, setTab] = useState("Dashboard");
   const [profile, setProfile] = useState<Profile>(emptyProfile);
   const [connection,setConnection]=useState<{saved?:boolean;needsUpdate?:boolean;login?:string;syncedAt?:string}>({});
+  const [settingsOpen,setSettingsOpen]=useState(false);
+  const settingsDialog=useRef<HTMLDialogElement>(null);
+  const [githubError,setGithubError]=useState("");
+  const [writing,setWriting]=useState(false);
+  const [query,setQuery]=useState("");
+  const [expandedList,setExpandedList]=useState(false);
+  const [showSearch,setShowSearch]=useState(false);
+  const [indexFilter,setIndexFilter]=useState("All");
+  const [showIndex,setShowIndex]=useState(false);
+  function openSettings(){setGithubError("");setSettingsOpen(true);}
+  useEffect(()=>{if(settingsOpen) settingsDialog.current?.showModal();},[settingsOpen]);
   const [filter,setFilter]=useState("All");
   const [repos, setRepos] = useState<Repo[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -138,7 +171,17 @@ export default function Home() {
     setReady(true);
     setGithubUser(workspace.connection?.login ?? (workspace.profile?.links?.github || workspace.repositories?.[0]?.url || "").match(/^https?:\/\/(?:www\.)?github\.com\/([\w-]+)/i)?.[1] ?? "");
     workspaceVersion.current = version;
-    setProfile(normalizeProfile(workspace.profile ?? {}));
+    githubVersion.current = response.headers.get("X-GitHub-Version");
+    const next = normalizeProfile(workspace.profile ?? {});
+    const prior = loadedProfile.current;
+    loadedProfile.current = next;
+    setProfile(current => {
+      const edits = Object.entries(current).filter(([key,value]) =>
+        key!=="links" && JSON.stringify(value)!==JSON.stringify(prior[key as keyof Profile]));
+      const links = Object.entries(current.links).filter(([key,value]) =>
+        value!==prior.links[key as keyof Profile["links"]]);
+      return {...next,...Object.fromEntries(edits),links:{...next.links,...Object.fromEntries(links)}};
+    });
     setAiGenerationResult(null);
     setConnection(workspace.connection ?? {});
     setRepos(workspace.repositories ?? []);
@@ -149,7 +192,10 @@ export default function Home() {
   }, []);
   const clearWorkspace = useCallback(() => {
     workspaceVersion.current = null;
+    githubVersion.current = null;
+    loadedProfile.current = emptyProfile;
     setProfile(emptyProfile);
+    setSettingsOpen(false);setExpandedList(false);setQuery("");setGithubError("");setFilter("All");setIndexFilter("All");
     setConnection({});
     setRepos([]);
     setJobs([]);
@@ -179,6 +225,36 @@ export default function Home() {
   }
 
   const [activeOwner,setActiveOwner]=useState("");
+  // Hold the lock across the request and conflict recovery. Never replay a
+  // submitted edit against a newer revision without the user's review.
+  async function writeRequest(path:string, init:RequestInit) {
+    if (pendingWrite.current || activeOwner!==authenticatedUserId.current) {
+      return Response.json({error:"Another save is in progress. Please wait and retry."},{status:423});
+    }
+    pendingWrite.current=true;
+    setWriting(true);
+    try {
+      const headers=new Headers(init.headers);
+      if (path.startsWith("/api/github") && githubVersion.current) {
+        headers.set("X-GitHub-Version",githubVersion.current);
+      }
+      const response=await fetch(path,{...init,headers});
+      if (activeOwner!==authenticatedUserId.current) return Response.json({error:"Account changed."},{status:401});
+      if (response.ok && response.headers.has("X-Workspace-Version")) updateWorkspaceVersion(response);
+      if (response.status===409 || response.status===428) await refresh();
+      return response;
+    } finally {
+      pendingWrite.current=false;
+      setWriting(false);
+    }
+  }
+
+  useEffect(()=>{
+    if(!notice || !ready) return;
+    const timer=window.setTimeout(()=>setNotice(""),5000);
+    return ()=>window.clearTimeout(timer);
+  },[notice,ready]);
+
   function updateWorkspaceVersion(response: Response) {
     if(authenticatedUserId.current!==activeOwner) return false;
     const version = response.headers.get("X-Workspace-Version");
@@ -232,7 +308,7 @@ export default function Home() {
     const headers = getWorkspaceHeaders();
     if (!headers) return;
     try {
-      const response = await fetch("/api/profile", {
+      const response = await writeRequest("/api/profile", {
         method: "PUT",
         headers,
         body: JSON.stringify({
@@ -245,7 +321,7 @@ export default function Home() {
         setNotice(await responseError(response, "Could not save your profile. Please try again."));
         return;
       }
-      if (updateWorkspaceVersion(response)) { await refresh(); setNotice("Career profile saved"); }
+      if (updateWorkspaceVersion(response)) { loadedProfile.current=profile; await refresh(); setNotice("Career profile saved"); }
     } catch {
       setNotice("Could not save your profile. Check your connection and try again.");
     }
@@ -296,8 +372,9 @@ export default function Home() {
   async function saveGithubToken(input: HTMLInputElement) {
     const headers = getWorkspaceHeaders();
     if (!headers) throw new Error("Reload the workspace before saving.");
+    setGithubError("");
     if (!input.value.trim()) throw new Error("Enter a GitHub personal access token.");
-    const response = await fetch("/api/github/token",{
+    const response = await writeRequest("/api/github/token",{
       method:"PUT", headers,
       body:JSON.stringify({username:githubUser.trim(),token:input.value.trim()})
     });
@@ -307,30 +384,39 @@ export default function Home() {
     if (!updateWorkspaceVersion(response)) return;
     setConnection(status);
     setGithubUser(status.login);
+    await refresh();
+    settingsDialog.current?.close();
     setNotice("GitHub token saved successfully");
   }
 
   async function githubAction(method:"PATCH"|"DELETE"|"POST",id?:number,sharing?:Sharing) {
     const headers=getWorkspaceHeaders();
     if (!headers) return;
+    setGithubError("");
     try {
-      const response=await fetch(id?"/api/github":"/api/github/token",{
+      const response=await writeRequest(id?"/api/github":"/api/github/token",{
         method,headers,body:id?JSON.stringify({id,sharing}):undefined
       });
       if (!response.ok) throw new Error(await responseError(response,"Could not update GitHub settings."));
       const result=await response.json();
       if (activeOwner!==authenticatedUserId.current) return;
+      if(response.headers.has("X-Workspace-Version")) updateWorkspaceVersion(response);
       await refresh();
-      setNotice(result.expired?"GitHub rejected the saved token. Update or remove it.":id?"Preferences saved. Generate a new resume.":method==="DELETE"?"Connection removed.":"Connection verified.");
-    } catch(error){setNotice(error instanceof Error?error.message:"GitHub request failed.");}
+      if (result.expired) {setGithubError("Token rejected. Replace it or disconnect.");return;}
+      settingsDialog.current?.close();
+      setNotice(id?"Preferences saved. Generate a new resume.":method==="DELETE"?"Connection removed.":"Connection verified.");
+    } catch(error){
+      if (id) throw error;
+      setGithubError(error instanceof Error?error.message:"GitHub request failed.");
+    }
   }
 
   async function scanGithub(retry?:number|"incomplete") {
     const headers = getWorkspaceHeaders();
     if (!headers) return;
-    setNotice("");
+    setNotice("");setGithubError("");
     try {
-      const res = await fetch("/api/github", {
+      const res = await writeRequest("/api/github", {
         method: "POST",
         headers,
         body: JSON.stringify({ username: githubUser.trim(),retry }),
@@ -346,19 +432,15 @@ export default function Home() {
       if (!res.ok) {
         const apiError = !Array.isArray(data) && typeof data.error === "string" ? data.error : undefined;
         if (res.status===401) await refresh();
-        setNotice(mutationError(res.status, apiError, "Could not scan GitHub repositories."));
+        setGithubError(mutationError(res.status, apiError, "Could not scan GitHub repositories."));
         return;
       }
       if (!Array.isArray(data)) throw new Error("The server returned invalid repository data.");
       setRepos(data);
-      setProfile((current) => ({
-        ...current,
-        links: { ...current.links, github: `https://github.com/${githubUser.trim()}` },
-      }));
       await refresh();
-      setNotice(`${data.filter(r=>!r.partial).length} repositories indexed · ${data.filter(repo => repo.partial).length} incomplete. Rescan to retry incomplete records.`);
+      setNotice("Repositories synced");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not scan GitHub repositories.");
+      setGithubError(error instanceof Error ? error.message : "Could not scan GitHub repositories.");
     }
   }
 
@@ -377,7 +459,7 @@ export default function Home() {
     setIsAnalyzingJob(true);
     setNotice("Analysing job description locally...");
     try {
-      const res = await fetch("/api/jobs", {
+      const res = await writeRequest("/api/jobs", {
         method: "POST",
         headers,
         body: JSON.stringify(jobForm),
@@ -393,7 +475,7 @@ export default function Home() {
       }
       if (!res.ok) {
         throw new Error(res.status === 409 || res.status === 428
-          ? "Your workspace changed in another request. Reload the page before saving again."
+          ? "Workspace changed. Review the latest changes and retry."
           : data.error || "Job analysis failed.");
       }
       if (!data.job?.id || !data.match) throw new Error("The server did not return the analysed job details.");
@@ -418,7 +500,7 @@ export default function Home() {
   async function revise(resource:"jobs"|"resume",change:Revision|Archive|Merge){
     const headers=getWorkspaceHeaders();
     if(!headers) throw new Error("Workspace unavailable");
-    const response=await fetch("/api/"+resource,{method:"PATCH",headers,body:JSON.stringify(change)});
+    const response=await writeRequest("/api/"+resource,{method:"PATCH",headers,body:JSON.stringify(change)});
     if(!response.ok) throw new Error(await responseError(response,"Could not save changes"));
     if(!updateWorkspaceVersion(response)) throw new Error("Could not save changes");
     const data=await response.json();
@@ -426,7 +508,7 @@ export default function Home() {
     setNotice(data.duplicate?"Identical version already saved.":"Changes saved");
   }
   function archive(resource:"jobs"|"resume",id:string,archived:boolean){
-    void revise(resource,{id,archived}).catch(()=>setNotice("Could not update the archive. Reload and retry."));
+    void revise(resource,{id,archived}).catch(()=>setNotice("Could not update the archive. Review and retry."));
   }
 
   async function generateResume() {
@@ -442,7 +524,7 @@ export default function Home() {
     const headers = getWorkspaceHeaders();
     if (!headers) return;
     setNotice("");
-    const res = await fetch("/api/resume", {
+    const res = await writeRequest("/api/resume", {
       method: "POST",
       headers,
       body: JSON.stringify({ jobId: selectedJob, repositoryIds, skills }),
@@ -471,7 +553,7 @@ export default function Home() {
     setAiGenerating(true);
     setNotice("Analyzing repository evidence and generating with Groq & Gemini…");
     try {
-      const res = await fetch("/api/resume/generate", {
+      const res = await writeRequest("/api/resume/generate", {
         method: "POST",
         headers,
         body: JSON.stringify({ jobId, repositoryIds }),
@@ -550,7 +632,7 @@ export default function Home() {
     }
     const headers = getWorkspaceHeaders();
     if (!headers) return;
-    const response = await fetch("/api/applications", {
+    const response = await writeRequest("/api/applications", {
       method: "POST",
       headers,
       body: JSON.stringify({ jobId, status: "Saved" }),
@@ -567,7 +649,7 @@ export default function Home() {
   async function updateApplication(application: Application, status: string, details?: FormData) {
     const headers = getWorkspaceHeaders();
     if (!headers) return;
-    const response = await fetch("/api/applications", {
+    const response = await writeRequest("/api/applications", {
       method: "POST",
       headers,
       body: JSON.stringify({ applicationId:application.id, jobId: application.jobId, status, ...(details && {
@@ -590,7 +672,7 @@ export default function Home() {
 
   const activeTab = tab === "Jobs" ? "Job Discovery" : tab;
   const nav = [
-    ["Dashboard", LayoutDashboard, "Home"], ["Career Profile", CircleUserRound, "Profile"], ["GitHub Intelligence", GitBranch, "GitHub"],
+    ["Dashboard", LayoutDashboard, "Home"], ["Career Profile", CircleUserRound, "Profile"], ["GitHub Intelligence", GitHubMark, "GitHub"],
     ["Job Discovery", BriefcaseBusiness, "Jobs"], ["Resume Studio", Sparkles, "Studio"], ["Applications", ClipboardList, "Tracker"],
   ] as const;
   const groups = useMemo(() => groupPostings(jobs.filter(job=>!job.archived)), [jobs]);
@@ -621,6 +703,13 @@ export default function Home() {
     return <WorkspaceSkeleton checking={authStatus === "loading"} />;
   }
 
+  const repoCounts = Object.fromEntries(Object.entries(repoFilters).map(([name,test])=>[name,repos.filter(test).length]));
+  const filteredRepos=repos.filter(r=>repoFilters[filter](r) && repoFilters[indexFilter](r) &&
+    (r.owner+"/"+r.name).toLowerCase().includes(query.trim().toLowerCase()));
+  const kind = /cannot|could not|failed|invalid|denied|rejected|unavailable|limit reached|error|expired/i.test(notice) ? "error" :
+    /workspace changed|incomplete|review|retry|select up to/i.test(notice) ? "warning" :
+    /saved|ready|verified|removed|success|indexed|updated/i.test(notice) ? "success" : "info";
+  const NoticeIcon={warning:CircleAlert,error:CircleX,success:CheckCircle2,info:Info}[kind];
   const nextStep = !profile.skills.length
     ? { text: "Add your skills or import a resume to start matching roles.", action: "Complete profile", tab: "Career Profile" }
     : !jobs.length
@@ -628,7 +717,7 @@ export default function Home() {
       : { text: "Choose a saved role and tailor your resume to its requirements.", action: "Open resume studio", tab: "Resume Studio" };
 
   return (
-    <main className="app-shell" onPointerDown={playTouchIcon}>
+    <main className={tab==="GitHub Intelligence"?"app-shell github-active":"app-shell"} onPointerDown={playTouchIcon}>
       <aside className="sidebar">
         <div className="brand">
           <Image
@@ -671,7 +760,6 @@ export default function Home() {
         <header className="topbar">
           <div><p className="eyebrow">RoleYukti</p><h1>{tab === "Jobs" ? "Job match" : tab}</h1></div>
           <div className="account-actions">
-            {notice && <button key={notice} className="notice" aria-live="polite" onClick={() => setNotice("")}><CheckCircle2 size={16}/>{notice}</button>}
             <button className="account-trigger" popoverTarget="account-menu" aria-label="Account and sign out">
               {(profile.name.trim() || authEmail || "R").slice(0, 1).toUpperCase()}
             </button>
@@ -682,6 +770,9 @@ export default function Home() {
             </div>
           </div>
         </header>
+        {notice && <button className={"workspace-message "+kind} role="status" onClick={()=>setNotice("")}>
+          <NoticeIcon size={16}/><span>{notice}</span><X size={15} aria-label="Dismiss"/>
+        </button>}
 
         <div className="workspace-view" key={tab}>
         {tab === "Dashboard" && (
@@ -813,40 +904,81 @@ export default function Home() {
         )}
 
         {tab === "GitHub Intelligence" && (
-          <div className="page-stack compact-workspace">
-            <div className="panel">
-              <div className="scan-controls">
+          <div className="github-page">
+            <section className="github-card">
+              {connection.saved ? <>
+                <div className="gh-account">
+                  <GitHubMark size={24}/>
+                  <div>
+                    <strong>{connection.login}</strong>
+                    <span role="status" className={connection.needsUpdate?"gh-status invalid":"gh-status"}>
+                      {connection.needsUpdate?"Update required":"Connected"}
+                    </span>
+                  </div>
+                  <button aria-label="GitHub connection settings" onClick={openSettings}><Settings size={18}/></button>
+                </div>
+                <dl className="gh-counts">
+                  {["All","Public","Private"].map(name=><div key={name}>
+                    <dt>{name==="All"?"Repositories":name}</dt><dd>{repoCounts[name]}</dd>
+                  </div>)}
+                </dl>
+              </> : <>
                 <Field label="GitHub username" value={githubUser} onChange={setGithubUser}/>
-                <ActionButton className="primary" action={scanGithub} pending="Scanning…" onError={setNotice} disabled={!githubUser.trim()}>
-                  <GitBranch size={17}/> Scan repositories
-                </ActionButton>
+                <button className="primary" onClick={openSettings}><GitHubMark size={20}/>Connect GitHub</button>
+              </>}
+              <ActionButton className={connection.saved?"primary":"gh-public"} action={()=>scanGithub()} pending="Syncing…" onError={setGithubError} disabled={!githubUser.trim() || writing}>
+                <RefreshCw size={15}/> {connection.saved?"Sync repositories":"Sync public repositories"}
+              </ActionButton>
+              {connection.syncedAt && <small>Last synced <time dateTime={connection.syncedAt}>{syncTime(connection.syncedAt)}</time></small>}
+              {githubError && !settingsOpen && <p className="gh-error" role="alert">{githubError}</p>}
+            </section>
+            <section className="gh-list" aria-label="Repositories">
+              <div className="repo-heading">
+                <h2>Repositories</h2>
+                <button aria-label="Search repositories" aria-expanded={showSearch} onClick={()=>{setShowSearch(!showSearch);setQuery("");}}><Search size={18}/></button>
+                <button aria-label="Filter by indexing status" aria-expanded={showIndex} aria-pressed={indexFilter!=="All"} onClick={()=>setShowIndex(!showIndex)}><Funnel size={18}/></button>
               </div>
-              <div className="github-connection">
-                <p role="status">
-                  <strong>{connection.saved ? connection.needsUpdate ? "GitHub token saved — Update required" : "GitHub connected — Token saved" : "Public mode · No saved token"}</strong>
-                  {connection.saved && " · @"+connection.login}
-                  {connection.syncedAt && " · Last sync "+new Date(connection.syncedAt).toLocaleString()}
-                </p>
-                {connection.saved && !connection.needsUpdate &&
-                  <small>Scans use your saved token automatically. You don’t need to enter it again.</small>}
-                <GithubTokenField key={activeOwner+String(connection.saved)} saved={Boolean(connection.saved)}
-                  disabled={!githubUser.trim()} save={saveGithubToken} onError={setNotice}/>
-                {connection.saved && <div className="github-actions">
-                  <ActionButton className="secondary" action={()=>githubAction("POST")} pending="Testing…" onError={setNotice}>Test connection</ActionButton>
-                  <button className="secondary" onClick={()=>{if(confirm("Remove the token, private records and their entries in saved resumes?")) void githubAction("DELETE");}}>Remove token</button>
+              {showSearch && <input className="gh-search" type="search" aria-label="Find repository" placeholder="Search repositories" autoFocus value={query} onChange={e=>{setExpandedList(false);setQuery(e.target.value);}}/>}
+              {showIndex && <select className="gh-search" aria-label="Indexing status" value={indexFilter} onChange={e=>{setExpandedList(false);setIndexFilter(e.target.value);}}>
+                <option value="All">Any indexing status</option>
+                {["Indexed","Incomplete"].map(name=><option key={name} value={name}>{name} ({repoCounts[name]})</option>)}
+              </select>}
+              <div className="gh-tabs" role="group" aria-label="Repository visibility">
+                {["All","Public","Private"].map(name=><button key={name} aria-pressed={filter===name} onClick={()=>{setExpandedList(false);setFilter(name);}}><span>{name}</span></button>)}
+              </div>
+              <div className="github-card repo-list">
+                {filteredRepos.slice(0,expandedList?undefined:3).map(repo=>
+                  <RepositoryControls key={repo.id+String(repo.permission)} repo={repo}
+                    retry={()=>scanGithub(repo.id)} save={prefs=>githubAction("PATCH",repo.id,prefs)}/>)}
+                {!filteredRepos.length && <p className="repo-empty">{repos.length?"No repositories match these filters.":"Sync to see your repositories."}</p>}
+                {(filteredRepos.length>3 || repoCounts.Incomplete>0) && <div className="repo-footer">
+                  {filteredRepos.length>3 && <button aria-expanded={expandedList} onClick={()=>setExpandedList(!expandedList)}>
+                    {expandedList?"Show fewer":"Show all "+filteredRepos.length}
+                  </button>}
+                  {repoCounts.Incomplete>0 && <ActionButton className="retry-link" action={()=>scanGithub("incomplete")} disabled={writing} pending="Retrying…" onError={setGithubError}>Retry {repoCounts.Incomplete} incomplete</ActionButton>}
                 </div>}
               </div>
-              <p>{repos.length} accessible · {repos.filter(r=>!r.private).length} public · {repos.filter(r=>r.private).length} private · {repos.filter(r=>!r.partial).length} indexed · {repos.filter(r=>r.partial).length} incomplete</p>
-              <select aria-label="Filter repositories" value={filter} onChange={e=>setFilter(e.target.value)}>
-                {["All","Public","Private","Indexed","Incomplete"].map(f=><option key={f}>{f}</option>)}
-              </select>
-              {repos.some(r=>r.partial) && <button className="secondary" onClick={()=>scanGithub("incomplete")}>Retry incomplete repositories</button>}
-            </div>
-            <CompactList title="Repositories" limit={5}>
-              {repos.filter(r=>({All:true,Private:r.private,Public:!r.private,Indexed:!r.partial,Incomplete:r.partial})[filter]).map(repo=>
-                <RepositoryControls key={repo.id+String(repo.permission)} repo={repo}
-                  retry={()=>scanGithub(repo.id)} save={prefs=>githubAction("PATCH",repo.id,prefs)}/>)}
-            </CompactList>
+            </section>
+            <button className="github-card gh-manage" onClick={openSettings}>
+              <ShieldCheck size={18}/>Manage GitHub connection<ChevronDown size={18}/>
+            </button>
+            {settingsOpen && <dialog ref={settingsDialog} className="gh-sheet" aria-labelledby="gh-dialog-title"
+              onClose={()=>{setSettingsOpen(false);setGithubError("");}}>
+              <div className="repo-heading"><h2 id="gh-dialog-title">GitHub connection</h2>
+                <button aria-label="Close settings" onClick={()=>settingsDialog.current?.close()}><X size={20}/></button>
+              </div>
+              {connection.saved ? <p>{connection.login} · Token saved</p> :
+                <Field label="GitHub username" value={githubUser} onChange={setGithubUser}/>}
+              <GithubTokenField saved={Boolean(connection.saved)} disabled={!githubUser.trim() || writing} save={saveGithubToken} onError={setGithubError}/>
+              {githubError && <p className="gh-error" role="alert">{githubError}</p>}
+              {connection.saved && <div className="github-actions">
+                <ActionButton className="secondary" action={()=>githubAction("POST")} disabled={writing} pending="Testing…" onError={setGithubError}>Test connection</ActionButton>
+                <button className="secondary" disabled={writing} onClick={()=>{if(confirm("Remove the token, private records and their entries in saved resumes?")) void githubAction("DELETE");}}>Disconnect GitHub</button>
+              </div>}
+              <details><summary>How to create a token</summary>
+                <p>In <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub settings</a>, choose repositories, set an expiration date and grant read-only Metadata and Contents access. Generate the token and paste it here.</p>
+              </details>
+            </dialog>}
           </div>
         )}
 
@@ -1133,7 +1265,7 @@ function GithubTokenField({saved,disabled,save,onError}:{
       <label className="field">Personal access token
         <input key="saved-indicator" type="text" value="••••••••••••" aria-label="Saved personal access token, hidden" readOnly />
       </label>
-      <button className="secondary" onClick={()=>setEditing(true)}>Update token</button>
+      <button className="secondary" onClick={()=>setEditing(true)}>Replace token</button>
     </div>;
   }
 

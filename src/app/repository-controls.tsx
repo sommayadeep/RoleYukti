@@ -1,4 +1,4 @@
-import { LockKeyhole, GitBranch } from "lucide-react";
+import { LockKeyhole, GitBranch, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { Repository } from "@/lib/store";
 import type { Sharing } from "@/lib/project-privacy";
@@ -12,20 +12,26 @@ export function RepositoryControls({repo,save,retry}:{
     enabled:!repo.private, automatic:!repo.private, details:!repo.private,
     link:!repo.private,title:"",description:""
   });
+  const [error,setError]=useState("");
   const [busy,setBusy] = useState(false);
   function option(key:"enabled"|"automatic"|"details"|"link",label:string){
     return <label><input type="checkbox" checked={prefs[key]} disabled={key!=="enabled" && !prefs.enabled}
       onChange={e=>set({...prefs,[key]:e.target.checked})}/> {label}</label>;
   }
-  return <article style={{paddingBlock:12,borderBottom:"1px solid #dde4eb"}}>
-    <div className="compact-row">
-      {repo.private ? <LockKeyhole size={16}/> : <GitBranch size={16}/>}
-      <a href={repo.url} target="_blank" rel="noopener noreferrer"><strong>{repo.owner}/{repo.name}</strong></a>
-      <small>{repo.private?"Private":"Public"} · {repo.language} · {repo.partial?"Incomplete":"Indexed"}</small>
-    </div>
-    {repo.partial && <p>{repo.indexError || "Retry to diagnose this record."} <button className="secondary" onClick={retry}>Retry</button></p>}
+  return <article className="project-row">
     <details>
-      <summary>Resume settings · {repo.sharing?.enabled ?? !repo.private ? "Allowed":"Excluded"}</summary>
+      <summary>
+        {repo.private ? <LockKeyhole size={17}/> : <GitBranch size={17}/>}
+        <span>
+          <strong>{repo.name}</strong>
+          <small>{[repo.language || (repo.partial ? "Insufficient evidence" : "No language"),repo.private?"Private":"Public",
+            repo.language && repo.partial ? "Incomplete" : null].filter(Boolean).join(" · ")}</small>
+        </span>
+        <ChevronRight size={17} aria-label="Resume settings"/>
+      </summary>
+      <p>{repo.partial?"Incomplete":"Indexed"} · Resume inclusion {repo.sharing?.enabled ?? !repo.private ? "allowed":"off"}</p>
+      <a href={repo.url} target="_blank" rel="noopener noreferrer">View {repo.owner}/{repo.name} on GitHub ↗</a>
+      {repo.partial && <p>{repo.indexError || "Retry to diagnose this record."} <button className="secondary" onClick={retry}>Retry</button></p>}
       <div style={{display:"grid",gap:12,paddingBlock:12}}>
         {option("enabled","Allow inclusion in resumes")}
         {repo.private && <>
@@ -41,9 +47,13 @@ export function RepositoryControls({repo,save,retry}:{
           </label>
           <small>Exclude confidential details, client names, code and credentials. Only enter verified facts. Save and regenerate before export.</small>
         </>}
+        {error && <p className="gh-error" role="alert">{error}</p>}
         <button className="secondary" disabled={busy} onClick={async()=>{
           setBusy(true);
-          try {await save(prefs);} finally {setBusy(false);}
+          setError("");
+          try {await save(prefs);}
+          catch (e) {setError(e instanceof Error?e.message:"Could not save preferences.");}
+          finally {setBusy(false);}
         }}>Save preferences</button>
       </div>
     </details>

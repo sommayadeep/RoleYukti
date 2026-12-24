@@ -52,6 +52,7 @@ function fixture(t) {
   }});
   t.mock.method(globalThis,"fetch",async (url,options)=>{
     state.requests.push(url);
+    if(url.endsWith("/languages")) state.onIndex?.();
     if(url.endsWith("/user")){
       state.authorization=options.headers.Authorization;
       return Response.json({login:state.login},{status:state.status});
@@ -64,7 +65,7 @@ function fixture(t) {
   });
   async function call(route,method="GET",body,status=200,revision=rows.get(state.user)?.updated_at ?? "0"){
     const request=new Request("http://localhost/api/github/token",{method,headers:{
-      "Content-Type":"application/json","X-Workspace-Version":revision
+      "Content-Type":"application/json","X-Workspace-Version":revision,...(state.validator?{"X-GitHub-Version":state.validator}:{})
     },body:JSON.stringify(body)});
     const response=await route[method](request);
     assert.equal(response.status,status);
@@ -136,4 +137,48 @@ test("rejects secret-bearing scans and never reports success on failed writes or
   state.drop=true;
   await call(tokenRoute,"PUT",input,503);
   assert.equal((await call(tokenRoute)).saved,false);
+});
+
+test("stale GitHub operations tolerate unrelated writes, but respect token replacement",async t=>{
+  const {state,rows,call}=fixture(t);
+  await call(tokenRoute,"PUT",input);
+  const initial=rows.get("owner").updated_at;
+  state.validator=(await workspaceRoute.GET()).headers.get("X-GitHub-Version");
+  assert.ok(state.validator);
+  await call(profileRoute,"PUT",{name:"Other device"});
+  await call(tokenRoute,"POST",undefined,200,initial);
+  await call(tokenRoute,"PUT",{...input,token:"fixture-pat-new"});
+  await call(tokenRoute,"DELETE",undefined,409,initial);
+  assert.equal(unseal(rows.get("owner").data.github.sealed,"owner"),"fixture-pat-new");
+  assert.equal(rows.get("owner").data.profile.name,"Other device");
+});
+
+test("sync retries its commit once across a profile edit without repeating the scan",async t=>{
+  const {state,rows,call}=fixture(t);
+  state.user="sync-race";
+  await call(tokenRoute,"PUT",input);
+  state.onIndex=()=>{
+    const row=rows.get(state.user);
+    row.data.profile.name="Changed mid-scan";
+    row.updated_at=new Date(Date.parse(row.updated_at)+10).toISOString();
+  };
+  await call(scanRoute,"POST",{username:input.username});
+  const {data}=rows.get(state.user);
+  assert.equal(data.profile.name,"Changed mid-scan");
+  assert.equal(data.repositories[0].private,true);
+  assert.equal(state.requests.filter(url=>url.includes("/user/repos?")).length,1);
+});
+
+test("a concurrent disconnect cannot be undone by a late scan",async t=>{
+  const {state,rows,call}=fixture(t);
+  state.user="disconnect-race";
+  await call(tokenRoute,"PUT",input);
+  state.onIndex=()=>{
+    const row=rows.get(state.user);
+    delete row.data.github;
+    row.updated_at=new Date(Date.parse(row.updated_at)+10).toISOString();
+  };
+  await call(scanRoute,"POST",{username:input.username},409);
+  assert.equal(rows.get(state.user).data.github,undefined);
+  assert.deepEqual(rows.get(state.user).data.repositories,[]);
 });

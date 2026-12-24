@@ -1,7 +1,7 @@
 import { connectionStatus } from "@/lib/github-connection";
 import { reanalyseJob, calculateMatch } from "@/lib/match";
 import { getAuthenticatedClient } from "@/lib/supabase/server";
-import { versionedJson } from "@/lib/workspace-version";
+import { githubRevision, versionedJson } from "@/lib/workspace-version";
 import { readWorkspace } from "@/lib/store";
 
 export async function GET() {
@@ -25,5 +25,5 @@ export async function GET() {
     matches,
     applications: data.applications,
     resumes,
-  }, workspace.revision);
+  }, workspace.revision, {headers:{"X-GitHub-Version":githubRevision(data)}});
 }

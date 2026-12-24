@@ -20,7 +20,7 @@ export async function PUT(request: Request) {
   const {supabase,userId} = auth;
   const parsed = await readJsonBody(request,isGitHubTokenBody,"GitHub username and token");
   if (!parsed.ok) return privateJson({error:parsed.error},{status:parsed.status});
-  const result = await readWorkspaceForMutation(request,supabase,userId);
+  const result = await readWorkspaceForMutation(request,supabase,userId,"github");
   if (!result.ok) return result.response;
   const {data} = result.workspace;
   const {username,token} = parsed.value;
@@ -56,7 +56,7 @@ export async function PUT(request: Request) {
 async function connection(request: Request, remove: boolean) {
   const auth = await getAuthenticatedClient();
   if ("response" in auth) return auth.response;
-  const result = await readWorkspaceForMutation(request,auth.supabase,auth.userId);
+  const result = await readWorkspaceForMutation(request,auth.supabase,auth.userId,"github");
   if (!result.ok) return result.response;
   const {data} = result.workspace;
   if (!data.github?.sealed) return privateJson({error:"No saved connection."},{status:400});

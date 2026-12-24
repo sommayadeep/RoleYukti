@@ -168,9 +168,6 @@
 .compact-workspace .resume-controls { align-items: center; justify-content: space-between }
 .compact-workspace .resume-controls select { height: 44px; text-overflow: ellipsis }
 .scan-controls .field { flex: 1; margin: 0; min-width: 0 }
-.github-connection { margin-block: 16px; padding-block: 14px; border-block: 1px solid #dce5f0 }
-.github-connection p { margin: 0; font-size: 14px; overflow-wrap: anywhere }
-.github-connection small { display: block; margin-top: 6px; color: #50627c; line-height: 1.5 }
 .github-token { margin-top: 14px }
 .github-token input[readonly] { letter-spacing: 3px; color: #166854; background: #f3faf7 }
 .github-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px }
@@ -294,3 +291,108 @@ a.compact-row:hover { color: #305da6 }
 .import-review { display: grid; gap: 12px; text-align: left; margin-block: 16px }
 .import-review span { display:block; font-size: .9rem; overflow-wrap:anywhere }
 .import-review input { width:auto; height:auto }
+
+.workspace-message {
+  display:flex; gap:8px; align-items:center; width:100%; min-height:44px;
+  margin:0 0 12px; border-radius:12px; padding:8px 12px; font-size:13px;
+  text-align:left; background:#e2edff; color:#153963;
+}
+.workspace-message span { flex:1; overflow-wrap:anywhere }
+.workspace-message.success { color:#125734; background:#e4f7ed }
+.workspace-message.warning { color:#854209; background:#fff1d9 }
+.workspace-message.error,.gh-error { color:#96252a; background:#ffeded }
+.gh-error { margin-top:8px; font-size:13px; padding:10px; border-radius:10px }
+.github-active { background:#f4f7fb }
+.github-active .topbar h1 { font-size:22px; font-weight:600; letter-spacing:-.035em }
+.github-active .topbar .eyebrow { color:#5c6066; font-size:13px; font-weight:500 }
+.github-active .account-trigger { background:#e3e9f2; border:none; box-shadow:none; color:#15171b }
+.github-page {
+  --gh-line:#e2e5ea; --gh-muted:#575d65; --gh-navy:#15284b;
+  color:#141517; font-size:14px; display:grid; grid-template-columns:minmax(0,1fr);
+  gap:12px; max-width:980px; margin:auto;
+}
+.github-page :is(button,summary,a) { cursor:pointer; min-height:44px }
+.github-page :focus-visible { outline:3px solid #406db0; outline-offset:2px }
+.github-page :is(button,input,select,textarea) { max-width:100% }
+.github-page button:disabled { opacity:.6; cursor:wait }
+.github-card { background:white; border:1px solid var(--gh-line); border-radius:16px; padding:14px; min-width:0 }
+.gh-account,.repo-heading,.gh-manage,.repo-footer,.gh-tabs,.project-row summary { display:flex; align-items:center }
+.gh-account { gap:10px; padding-bottom:14px; border-bottom:1px solid var(--gh-line) }
+.gh-account div { flex:1; min-width:0; overflow-wrap:anywhere }
+.gh-account strong,.repo-heading h2,.project-row strong { font-weight:600; font-size:16px; letter-spacing:-.02em }
+.gh-status { display:flex; align-items:center; gap:5px; color:#076932; font-size:13px; margin-top:2px }
+.gh-status:before { content:""; width:9px; height:9px; border-radius:50%; background:currentColor }
+.gh-status.invalid { color:#994607 }
+.gh-account button,.repo-heading button { display:grid; place-items:center; width:44px; color:var(--gh-muted); border-radius:12px }
+.gh-account button,.repo-heading button:last-child { margin-right:-9px }
+.gh-counts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:18px 0 16px; text-align:center }
+.gh-counts div { display:flex; flex-direction:column-reverse; gap:4px }
+.gh-counts dd { font-size:25px; color:var(--gh-navy); font-weight:600; line-height:1.2; font-variant-numeric:tabular-nums }
+.gh-counts dt { font-size:clamp(12px,3.55vw,14px); color:var(--gh-muted) }
+.github-page .primary { background:var(--gh-navy); font-size:15px; font-weight:500; width:100%; min-height:50px; border-radius:13px; box-shadow:none }
+.github-card>small { display:block; text-align:center; margin-top:12px; font-size:13px; color:var(--gh-muted) }
+.gh-public { width:100%; color:var(--gh-navy); margin-top:6px; display:flex; justify-content:center; gap:8px; align-items:center }
+.repo-heading h2 { margin-right:auto }
+.repo-heading button { color:inherit }
+.gh-tabs { gap:4px; margin:0 0 6px }
+.gh-tabs button { color:#5e646d; font-weight:500 }
+.gh-tabs span { padding:5px 16px; border-radius:24px }
+.gh-tabs button[aria-pressed=true] span,.repo-heading button:is([aria-expanded=true],[aria-pressed=true]) { background:#e7ebf1; color:#101a2c }
+.gh-search { background:white; border:1px solid #ccd5e2; padding:8px 12px; border-radius:12px; min-height:44px; width:100%; font-size:16px; margin-bottom:6px }
+.repo-footer { font-size:13px; color:#234e83; flex-wrap:wrap; justify-content:space-between; gap:0 8px }
+.retry-link { color:#804307; font-weight:500; margin-left:auto }
+.repo-list { padding-block:4px }
+.repo-list summary,.gh-sheet summary { list-style:none; display:flex; align-items:center; gap:10px }
+.repo-list summary::-webkit-details-marker,.gh-sheet summary::-webkit-details-marker { display:none }
+.repo-list summary { color:#244875; font-weight:500 }
+.project-row { overflow-wrap:anywhere; font-size:14px; border-bottom:1px solid var(--gh-line) }
+.project-row:last-child { border:none }
+.project-row strong { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.project-row details[open] strong { display:block; overflow:visible }
+.gh-sheet .field input { font-size:16px }
+.gh-sheet details a { display:inline-flex; align-items:center }
+.github-active .sidebar nav button { min-width:44px }
+.project-row summary { color:inherit; padding:11px 0; min-height:72px }
+.project-row summary span { flex:1; min-width:0 }
+.project-row small { color:var(--gh-muted); font-size:13px; font-weight:400; display:block; margin-top:3px }
+.project-row svg,.gh-manage svg { color:#585e66; flex:none }
+.project-row details[open] summary svg:last-child { transform:rotate(90deg) }
+.project-row a,.project-row label:not(.field) { display:flex; align-items:center; min-height:44px; gap:10px }
+.project-row input[type=checkbox] { width:18px; height:18px; flex:none }
+.project-row a,.gh-sheet a { color:#235386; text-decoration:underline }
+.project-row .secondary { width:100% }
+.repo-empty { text-align:center; padding:24px 0; color:var(--gh-muted) }
+.gh-manage { width:100%; gap:8px; min-height:54px; padding:12px; text-align:left; border-radius:12px; font-weight:500 }
+.gh-manage svg:last-child { margin-left:auto }
+.gh-sheet { margin:auto auto 0; width:100%; max-width:480px; max-height:90dvh; overflow:auto; overscroll-behavior:contain; border:0; border-radius:20px 20px 0 0; padding:12px 16px calc(16px + env(safe-area-inset-bottom)); color:inherit; background:white }
+.gh-sheet::backdrop { background:#10203955 }
+body:has(.gh-sheet[open]) { overflow:hidden }
+.gh-sheet .github-token { flex-direction:column; align-items:stretch }
+.gh-sheet small { display:block; margin-top:8px; color:var(--gh-muted) }
+.gh-sheet .github-actions button { flex:auto; padding-inline:10px }
+.gh-sheet .github-actions button:last-child { color:#a1272f }
+.gh-sheet details { margin-top:12px; border-top:1px solid var(--gh-line) }
+.gh-sheet summary { color:#235386 }
+.gh-sheet summary:after { content:"+"; margin-left:auto }
+.gh-sheet details[open] summary:after { content:"−" }
+@media(min-width:601px) {
+  .gh-sheet { margin:auto; border-radius:20px; padding:20px }
+  .github-active .topbar h1 { font-size:26px }
+  .github-page { gap:16px }
+}
+@media(min-width:1000px) {
+  .github-page { grid-template-columns:minmax(280px, 2fr) minmax(0,3fr); align-items:start; grid-template-rows:auto 1fr; gap:16px 24px }
+  .gh-list { grid-column:2; grid-row:1/3 }
+  .gh-manage { grid-column:1 }
+  .project-row summary { min-height:72px }
+}
+@media(max-width:600px) {
+  .github-active .content { padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)) }
+  .github-active .topbar { min-height:74px }
+  .github-active .sidebar { inset:auto 0 0; border-radius:0; box-shadow:none; background:#f4f7fb; border:0; border-top:1px solid #dde3ec; padding:5px 6px calc(5px + env(safe-area-inset-bottom)) }
+  .github-active .nav-glass { display:none }
+  .github-active .sidebar nav button { color:#5e6f8a; background:none; box-shadow:none; font-weight:450 }
+  .github-active .sidebar nav .nav-active { color:#bc4800; background:none; box-shadow:none }
+  .github-active .github-page { scroll-padding-bottom:96px }
+  .github-active :focus { scroll-margin-bottom:calc(90px + env(safe-area-inset-bottom)) }
+}

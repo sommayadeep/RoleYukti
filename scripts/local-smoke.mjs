@@ -15,6 +15,7 @@ const fixture=createServer(async(req,res)=>{
  const send=value=>res.end(JSON.stringify(value));
  if(!["alpha","beta"].includes(user)){res.statusCode=401;return send({message:"expired"})}
  if(url.pathname==="/auth/v1/user")return send({id:user,email:user+"@example.org"});
+ if(url.pathname==="/rest/v1/rpc/patch_career_workspace"){res.statusCode=404;return send({code:"PGRST202"})}
  if(url.pathname!=="/rest/v1/career_workspaces"){res.statusCode=404;return send({})}
  const chunks=[];
  for await(const chunk of req)chunks.push(chunk);
@@ -105,6 +106,12 @@ try{
  assert.equal((await request("workspace")).profile.name,"Taylor Sample");
  console.log("Local API checks passed");
  if(process.env.CHECK_BROWSER){
+  rows.get("alpha").data.github.syncedAt=new Date().toISOString();
+  rows.get("alpha").data.repositories=Array.from({length:36},(_,i)=>({
+    id:i+1,owner:"octo",name:i===2?"Detailed-Project-Name-For-Testing-Responsive-Layouts":"Project-"+(i+1),
+    url:"https://github.com/octo/project-"+i,language:"TypeScript",languages:["TypeScript"],topics:[],
+    description:"",bullets:[],private:i===1,partial:i===3
+  }));
   const {checkBrowser}=await import("./browser-smoke.mjs");
   await checkBrowser(base,cookie("alpha"));
  }

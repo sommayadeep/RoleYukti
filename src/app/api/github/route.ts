@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
   if(status!==200) return privateJson({error:status===429?"Request limit reached. Retry in one minute.":"Request limits unavailable. Retry later."},{status});
   const parsed = await readJsonBody(request, isGitHubScanBody, "GitHub scan request");
   if (!parsed.ok) return privateJson({ error: parsed.error }, { status: parsed.status });
-  const versioned = await readWorkspaceForMutation(request, auth.supabase, auth.userId);
+  const versioned = await readWorkspaceForMutation(request, auth.supabase, auth.userId,"github");
   if (!versioned.ok) return versioned.response;
 
   const { username, retry } = parsed.value;
@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
     syncRepositories(data,repositories);
     data.github = {login:username,sealed:data.github?.sealed,rejected:false,syncedAt:new Date().toISOString()};
     versioned.workspace.data.profile.links.github = `https://github.com/${username}`;
-    const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace);
+    const saved = await commitWorkspace(auth.supabase, auth.userId, versioned.workspace,"sync-github");
     if (!saved.ok) return saved.response;
     return versionedJson(repositories, saved.revision);
   } catch (error) {
@@ -68,7 +68,7 @@ export async function PUT(request: NextRequest) {
   if ("response" in auth) return auth.response;
   const parsed = await readJsonBody(request, isRepositoryBulletUpdate, "repository bullet update");
   if (!parsed.ok) return privateJson({ error: parsed.error }, { status: parsed.status });
-  const versioned = await readWorkspaceForMutation(request, auth.supabase, auth.userId);
+  const versioned = await readWorkspaceForMutation(request, auth.supabase, auth.userId,"github");
   if (!versioned.ok) return versioned.response;
 
   const { repositoryId, bullets } = parsed.value;
@@ -100,7 +100,7 @@ export async function PATCH(request: NextRequest) {
   if ("response" in auth) return auth.response;
   const parsed = await readJsonBody(request,sharingRequest,"sharing preferences (use plain text without links or secrets)");
   if (!parsed.ok) return privateJson({error:parsed.error},{status:parsed.status});
-  const result = await readWorkspaceForMutation(request,auth.supabase,auth.userId);
+  const result = await readWorkspaceForMutation(request,auth.supabase,auth.userId,"github");
   if (!result.ok) return result.response;
   const data = result.workspace.data;
   const repo = data.repositories.find(r=>r.id===parsed.value.id);
