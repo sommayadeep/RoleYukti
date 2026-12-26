@@ -13,6 +13,11 @@ export type EvidenceValidationResult = {
 
 const METRIC_PATTERN = /\b\d+(?:\.\d+)?\s*(?:%|ms\b|users\b|RMSE\b|MAE\b|F1\b|AUC\b)/gi;
 
+/**
+ * Validates AI-generated resume content against verified candidate profile
+ * and repository evidence, flagging unsupported skills, unverified metrics,
+ * and duplicate or missing project descriptions.
+ */
 export function validateResumeAgainstEvidence(
   output: StructuredResumeOutput,
   context: GenerationContext
