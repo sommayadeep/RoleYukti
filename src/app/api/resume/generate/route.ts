@@ -57,6 +57,10 @@ function toResumeVersion(
   };
 }
 
+/**
+ * POST /api/resume/generate
+ * Runs concurrent Groq + Gemini resume generation, evaluates both, and persists versions.
+ */
 export async function POST(request: NextRequest) {
   const auth = await getAuthenticatedClient();
   if ("response" in auth) return auth.response;
