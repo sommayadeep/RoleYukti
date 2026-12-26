@@ -1,6 +1,7 @@
 import {canonicalSkill,completedText,matchesSkill,uniqueSkills,related,categoryFor} from "./skill-matcher.ts";
 import type {CareerProfile,Job} from "./store";
 
+/** Deterministic resume tailoring fallback preserving skill proficiency qualifiers. */
 export function tailor(profile:CareerProfile,job:Job,selected:string[]){
   const skills=uniqueSkills(selected.map(skill=>profile.skills.find(value=>
     canonicalSkill(value)===canonicalSkill(skill) && /\(|beginner|intermediate|familiar|basic/i.test(value)) ?? skill));
