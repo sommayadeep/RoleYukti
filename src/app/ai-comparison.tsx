@@ -135,6 +135,7 @@ function CandidateCard({
   );
 }
 
+/** Side-by-side (desktop) and tabbed (mobile) dual-AI resume comparison panel. */
 export function AIComparisonPanel({
   result,
   onSelectVersion,
