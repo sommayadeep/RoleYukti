@@ -34,6 +34,7 @@ function requirementHit(text: string, skill: string) {
   return new RegExp(`(^|[^a-zA-Z0-9])${escaped}([^a-zA-Z0-9]|$)`, "i").test(text);
 }
 
+/** Selects up to 5 verified repository skills, prioritizing job-matched skills. */
 function projectSkills(repo: Repository, job: Job) {
   const skills=[...evidenceFor(repo).skills];
   const priorities = new Set([...job.mandatory, ...job.requirements, ...job.preferred].map((s) => s.toLowerCase()));
