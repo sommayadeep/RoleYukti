@@ -68,6 +68,11 @@ function buildDeterministicFallback(
   };
 }
 
+/**
+ * Executes dual-model resume generation concurrently (Groq + Gemini),
+ * validates outputs against repository evidence, evaluates quality,
+ * and falls back to the deterministic engine if both providers fail.
+ */
 export async function runDualResumeGeneration(options: {
   profile: CareerProfile;
   job: Job;
