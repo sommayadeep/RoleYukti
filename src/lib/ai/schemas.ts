@@ -2,6 +2,7 @@ import type { GeneratedProjectEntry, StructuredResumeOutput } from "./types";
 
 const FORBIDDEN_MARKUP_OR_TEX = /<script\b|<iframe\b|javascript:|\\write18|\\input\b|\\include\b|\\openout|\\immediate/i;
 
+/** Rejects oversized strings and embedded HTML/JS/executable LaTeX commands. */
 function isSafeString(value: unknown, maxLen = 2000): value is string {
   return typeof value === "string" && value.length <= maxLen && !FORBIDDEN_MARKUP_OR_TEX.test(value);
 }
