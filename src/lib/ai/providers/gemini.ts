@@ -1,6 +1,9 @@
 import { parseAndValidateResumeOutput } from "../schemas.ts";
 import type { AIProvider, ProviderResult } from "../types";
 
+/**
+ * Google Gemini provider adapter using structured JSON responseMimeType.
+ */
 export class GeminiProvider implements AIProvider {
   readonly name = "gemini" as const;
   readonly model: string;
