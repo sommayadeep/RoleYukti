@@ -48,6 +48,7 @@ export function buildGenerationContext(
   };
 }
 
+/** Builds the system and user prompts with untrusted repo data isolation. */
 export function buildResumePrompt(context: GenerationContext): { system: string; user: string } {
   const system = `You are a precision resume tailoring engine for RoleYukti.
 Your job is to produce a single, ATS-friendly, evidence-backed structured JSON resume tailored to the target role.
