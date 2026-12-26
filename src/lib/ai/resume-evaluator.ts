@@ -10,6 +10,11 @@ import type {
 
 const FILLER_PHRASES = /\b(passionate|hardworking|team player|synergy|go-getter|results-driven|detail-oriented|leveraged cutting-edge)\b/gi;
 
+/**
+ * Deterministically evaluates a structured AI-generated resume across 6 weighted
+ * dimensions (JD alignment, project relevance, factual accuracy, skill coverage,
+ * writing quality, and ATS readability) on a 0-100 scale.
+ */
 export function evaluateResume(
   output: StructuredResumeOutput,
   context: GenerationContext
