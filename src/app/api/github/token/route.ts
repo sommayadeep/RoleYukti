@@ -7,6 +7,10 @@ import { syncRepositories } from "@/lib/project-privacy";
 import { readData } from "@/lib/store";
 import { connectionStatus } from "@/lib/github-connection";
 
+/**
+ * GET /api/github/token
+ * Returns GitHub connection metadata only (never returns plaintext or encrypted tokens).
+ */
 export async function GET() {
   const auth = await getAuthenticatedClient();
   if ("response" in auth) return auth.response;
