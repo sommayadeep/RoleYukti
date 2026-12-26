@@ -1,6 +1,9 @@
 import { parseAndValidateResumeOutput } from "../schemas.ts";
 import type { AIProvider, ProviderResult } from "../types";
 
+/**
+ * Groq Cloud provider adapter using structured JSON output mode.
+ */
 export class GroqProvider implements AIProvider {
   readonly name = "groq" as const;
   readonly model: string;
