@@ -12,6 +12,10 @@ function redactPii(text: string): string {
     .replace(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)?\d{3}[\s.-]?\d{4}/g, "[phone-redacted]");
 }
 
+/**
+ * Normalizes candidate profile, job requirements, and shortlisted repository
+ * evidence into a PII-redacted GenerationContext for external AI providers.
+ */
 export function buildGenerationContext(
   profile: CareerProfile,
   job: Job,
