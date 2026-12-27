@@ -1,6 +1,8 @@
 import { parseAndValidateResumeOutput } from "../schemas.ts";
 import type { AIProvider, ProviderResult } from "../types";
 
+export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+
 /**
  * Groq Cloud provider adapter using structured JSON output mode.
  */
