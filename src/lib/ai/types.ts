@@ -58,6 +58,7 @@ export type StructuredResumeOutput = {
   missingRequirements: string[];
 };
 
+/** Runtime outcome status for an individual AI provider request. */
 export type ProviderStatus = "success" | "rate_limited" | "timeout" | "invalid_output" | "error" | "disabled";
 
 export type ProviderResult = {
