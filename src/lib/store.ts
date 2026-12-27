@@ -127,6 +127,7 @@ export type ResumeVersion = {
   createdAt: string;
 };
 
+/** Root per-user workspace state persisted in Supabase career_workspaces. */
 export type Data = {
   github?: { login: string; sealed?: string; syncedAt?: string; rejected?: boolean };
   profile: CareerProfile;
