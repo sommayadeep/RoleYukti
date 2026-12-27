@@ -2,6 +2,8 @@ import { inspectFile, priority } from "./source-evidence.ts";
 import type { Finding } from "./evidence";
 import type { Repository } from "./store";
 
+const GITHUB_API_BASE = "https://api.github.com";
+
 type GitHubRepository = {
   permissions?: {pull?:boolean};
   private?: boolean;
