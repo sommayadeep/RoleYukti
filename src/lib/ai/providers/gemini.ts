@@ -1,6 +1,8 @@
 import { parseAndValidateResumeOutput } from "../schemas.ts";
 import type { AIProvider, ProviderResult } from "../types";
 
+export const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
+
 /**
  * Google Gemini provider adapter using structured JSON responseMimeType.
  */
