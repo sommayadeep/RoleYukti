@@ -7,6 +7,7 @@ function isSafeString(value: unknown, maxLen = 2000): value is string {
   return typeof value === "string" && value.length <= maxLen && !FORBIDDEN_MARKUP_OR_TEX.test(value);
 }
 
+/** Validates a bounded array of safe strings. */
 function toSafeStringArray(value: unknown, maxItems = 20, maxLen = 600): string[] | null {
   if (!Array.isArray(value) || value.length > maxItems) return null;
   const out: string[] = [];
