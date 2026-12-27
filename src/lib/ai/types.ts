@@ -75,6 +75,7 @@ export type ProviderResult = {
   };
 };
 
+/** Individual weighted scoring dimension in a resume evaluation. */
 export type EvaluationDimension = {
   name: string;
   weight: number;
@@ -110,6 +111,7 @@ export type EvaluatedCandidateResume = {
   latencyMs: number;
 };
 
+/** Combined result of dual-model generation, evaluation, and recommendation. */
 export type DualGenerationResult = {
   generationId: string;
   jobId: string;
