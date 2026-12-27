@@ -26,6 +26,14 @@ export class GitHubScanError extends Error {
   }
 }
 
+export async function verifyAccount(token: string, expectedUsername?: string): Promise<{ login: string }> {
+  const res = await verifyGitHubToken(token, expectedUsername);
+  if (!res.ok) {
+    throw new GitHubScanError(res.error, res.status === 401 || res.status === 404 || res.status === 429 ? res.status : 502);
+  }
+  return { login: res.login };
+}
+
 export async function verifyPrivateRepo(repo: Repository, token: string): Promise<boolean> {
   if (!token.trim()) return false;
   const owner = repo.owner ?? repo.url.split("/")[3] ?? "";
