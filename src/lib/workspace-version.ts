@@ -79,7 +79,7 @@ export async function commitWorkspace(
       // to current resumes and preserve other edits, including profile fields.
       if (operation === "sync-github") {
         const latest = await readWorkspace(supabase,userId);
-        if (githubRevision(latest.data) === githubRevision(workspace.original)) {
+        if (githubRevision(latest.data) === githubRevision(workspace.original ?? workspace.data)) {
           syncRepositories(latest.data,workspace.data.repositories);
           latest.data.github = workspace.data.github;
           latest.data.profile.links.github = workspace.data.profile.links.github;

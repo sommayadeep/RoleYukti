@@ -17,14 +17,31 @@ type GitHubRepository = {
   html_url: string;
 };
 
-/** Typed error for GitHub API rate-limit (429) and gateway (502) failures. */
 export class GitHubScanError extends Error {
-  readonly status: 429 | 502;
-  constructor(message: string, status: 429 | 502 = 502) {
+  readonly status: 401 | 404 | 429 | 502;
+  constructor(message: string, status: 401 | 404 | 429 | 502 = 502) {
     super(message);
     this.status = status;
     this.name = "GitHubScanError";
   }
+}
+
+export async function verifyPrivateRepo(repo: Repository, token: string): Promise<boolean> {
+  if (!token.trim()) return false;
+  const owner = repo.owner ?? repo.url.split("/")[3] ?? "";
+  if (!owner || !repo.name) return false;
+  const res = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo.name)}`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token.trim()}`,
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(5000),
+    redirect: "error",
+  });
+  if (res.status === 401) throw new GitHubScanError("GitHub token rejected.", 401);
+  if (res.status === 404 || res.status === 403) return false;
+  return res.ok;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -161,7 +178,8 @@ async function mapWithLimit<T, R>(
 export async function scanGitHubRepositories(
   username: string,
   token: string | undefined,
-  previous: Map<number, Repository>
+  previous: Map<number, Repository>,
+  _retryOrOptions?: unknown
 ): Promise<Repository[]> {
   const headers: HeadersInit = {
     Accept: "application/vnd.github+json",

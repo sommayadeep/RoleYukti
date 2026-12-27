@@ -42,18 +42,18 @@ export type ProjectEvidenceRecord = {
 };
 
 export type Repository = {
-  private?: boolean;
-  owner?: string;
-  defaultBranch?: string;
-  indexError?: string;
-  permission?: string;
-  sharing?: import("./project-privacy").Sharing;
   findings?: import("./evidence").Finding[];
   sha?: string;
   pending?: string[];
   evidence?: string[];
   analysedAt?: string;
   partial?: boolean;
+  visibility?: "public" | "private";
+  private?: boolean;
+  owner?: string;
+  sharing?: import("./project-privacy").Sharing;
+  permission?: string;
+  indexError?: string;
   projectEvidence?: ProjectEvidenceRecord;
   id: number;
   name: string;
@@ -68,8 +68,8 @@ export type Repository = {
 };
 
 export type Job = {
-  mergedInto?:string;
-  archived?:boolean;
+  mergedInto?: string;
+  archived?: boolean;
   id: string;
   title: string;
   company: string;
@@ -88,7 +88,7 @@ export type Match = {
   eligibility: import("./eligibility").Check[];
   engine: string;
   confidence: string;
-  confidenceReason:string;
+  confidenceReason: string;
   inferred: string[];
   transferable: string[];
   reasons: string[];
@@ -97,13 +97,13 @@ export type Match = {
   categoryScores: { label: string; score: number | null }[];
   matched: string[];
   missing: string[];
-  relevantProjectIds?: number[];
   relevantProjects: string[];
+  relevantProjectIds?: number[];
   eligibilityFlags: string[];
 };
 
 export type Application = {
-  originalJobId?:string;
+  originalJobId?: string;
   id: string;
   jobId: string;
   status: string;
@@ -115,8 +115,8 @@ export type Application = {
 };
 
 export type ResumeVersion = {
-  originalJobId?:string;
-  archived?:boolean; updatedAt?:string; parentId?:string;
+  originalJobId?: string;
+  archived?: boolean; updatedAt?: string; parentId?: string;
   provider?: string;
   model?: string;
   generationId?: string;
@@ -129,20 +129,32 @@ export type ResumeVersion = {
 
 /** Root per-user workspace state persisted in Supabase career_workspaces. */
 export type Data = {
-  github?: { login: string; sealed?: string; syncedAt?: string; rejected?: boolean };
   profile: CareerProfile;
   repositories: Repository[];
   jobs: Job[];
   matches: Record<string, Match>;
   applications: Application[];
   resumeVersions: ResumeVersion[];
+  githubToken?: unknown;
+  githubUsername?: string;
+  lastGitHubSyncAt?: string;
+  github?: {
+    login: string;
+    sealed?: string;
+    rejected?: boolean;
+    syncedAt?: string;
+  };
 };
 
 export type Workspace = {
-  original: Data;
   data: Data;
   revision: string | null;
+  original?: Data;
 };
+
+export function workspaceForCommit(workspace: Workspace, _credentialChange?: boolean): Data {
+  return workspace.data;
+}
 
 export class WorkspaceConflictError extends Error {
   constructor() {
@@ -208,10 +220,8 @@ export async function readWorkspace(supabase: SupabaseClient, userId: string): P
     .eq("user_id", userId)
     .maybeSingle();
   if (error) throw new Error(`Could not load your workspace: ${error.message}`);
-  const data = normalizeData(workspace?.data as Partial<Data> | undefined);
   return {
-    original: structuredClone(data),
-    data,
+    data: normalizeData(workspace?.data as Partial<Data> | undefined),
     revision: workspace?.updated_at ?? null,
   };
 }
@@ -225,7 +235,7 @@ export async function writeWorkspace(
   userId: string,
   data: Data,
   expectedRevision: string | null,
-  original?: Data
+  _original?: Data
 ) {
   let updatedAt: string;
   if (expectedRevision) {
@@ -250,22 +260,6 @@ export async function writeWorkspace(
     return inserted.updated_at;
   }
 
-  if (original && typeof supabase.rpc === "function") {
-    const changes = Object.fromEntries(Object.entries(data).filter(([key,value]) =>
-      JSON.stringify(value) !== JSON.stringify(original[key as keyof Data])));
-    const patch = await supabase.rpc("patch_career_workspace", {
-      expected_revision: expectedRevision,
-      changes,
-      remove_github: Boolean(original.github && !data.github),
-    });
-    if (!patch.error) {
-      if (!patch.data) throw new WorkspaceConflictError();
-      return patch.data as string;
-    }
-    // During rolling deployment only, keep the existing revision-guarded writer.
-    if (patch.error.code !== "PGRST202") throw new Error("Could not update workspace fields.");
-  }
-
   const { data: updated, error } = await supabase
     .from("career_workspaces")
     .update({ data, updated_at: updatedAt })
@@ -276,17 +270,4 @@ export async function writeWorkspace(
   if (error) throw new Error(`Could not save your workspace: ${error.message}`);
   if (!updated) throw new WorkspaceConflictError();
   return updated.updated_at;
-}
-
-// Normal workspace edits must never replace or drop the credential. The
-// revision check in writeWorkspace also protects against concurrent token edits.
-export function workspaceForCommit(workspace: Workspace, changeCredential = false): Data {
-  const {data, original:{github:originalGitHub}} = workspace;
-  if (changeCredential || !originalGitHub?.sealed) return data;
-  return {...data, github: {
-    ...originalGitHub,
-    ...data.github,
-    login: originalGitHub.login,
-    sealed: originalGitHub.sealed,
-  }};
 }
