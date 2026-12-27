@@ -126,3 +126,7 @@ public/                  # Static assets
 ## Dual-Model AI Resume Generation
 
 RoleYukti supports concurrent resume generation using **Groq (`openai/gpt-oss-120b`)** and **Google Gemini (`gemini-3.1-flash-lite`)**, evaluated independently across 6 weighted dimensions (JD alignment, project relevance, factual accuracy, skill coverage, writing quality, and ATS readability).
+
+## Encrypted GitHub Token Persistence
+
+GitHub personal access tokens are encrypted server-side at rest using **AES-256-GCM** (`ROLEYUKTI_TOKEN_ENCRYPTION_KEY`) with a unique 12-byte nonce per operation and are never returned to the client.
