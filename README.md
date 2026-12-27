@@ -122,3 +122,7 @@ src/lib/                 # Matching, parsing, storage, and Supabase helpers
 supabase/migrations/     # Database schema and row-level security policies
 public/                  # Static assets
 ```
+
+## Dual-Model AI Resume Generation
+
+RoleYukti supports concurrent resume generation using **Groq (`openai/gpt-oss-120b`)** and **Google Gemini (`gemini-3.1-flash-lite`)**, evaluated independently across 6 weighted dimensions (JD alignment, project relevance, factual accuracy, skill coverage, writing quality, and ATS readability).
