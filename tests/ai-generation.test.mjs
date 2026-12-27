@@ -210,3 +210,15 @@ test("Dual-model orchestrator handles both succeeding, one failing, and both fai
   assert.equal(bothFail.usedFallback, true);
   assert.equal(bothFail.recommended.provider, "deterministic");
 });
+
+test("evaluateResume computes 6 weighted dimensions and overallScore on 0-100 scale", () => {
+  const repos = [makeRepo(3, "ASTRA-powered-by-AIPOS", "Agentic AI", ["Python"], ["Built multi-agent orchestration."])];
+  const match = calculateMatch(sampleProfile, repos, paypalJob);
+  const ctx = buildGenerationContext(sampleProfile, paypalJob, match, repos);
+  const parsed = JSON.parse(validAIJson);
+  const evaluation = evaluateResume(parsed, ctx);
+
+  assert.equal(evaluation.dimensions.length, 6);
+  assert.ok(evaluation.overallScore >= 0 && evaluation.overallScore <= 100);
+  assert.equal(evaluation.disqualified, false);
+});
