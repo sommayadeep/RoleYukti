@@ -17,6 +17,7 @@ export type CareerProfile = {
   links: { github: string; linkedin: string; portfolio: string };
 };
 
+/** Structured evidence record extracted from a scanned GitHub repository. */
 export type ProjectEvidenceRecord = {
   repositoryId: number;
   name: string;
