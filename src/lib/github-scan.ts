@@ -27,11 +27,28 @@ export class GitHubScanError extends Error {
 }
 
 export async function verifyAccount(token: string, expectedUsername?: string): Promise<{ login: string }> {
-  const res = await verifyGitHubToken(token, expectedUsername);
-  if (!res.ok) {
-    throw new GitHubScanError(res.error, res.status === 401 || res.status === 404 || res.status === 429 ? res.status : 502);
+  const res = await fetch(`${GITHUB_API_BASE}/user`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token.trim()}`,
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+    redirect: "error",
+  });
+  if (res.status === 401) throw new GitHubScanError("Invalid, expired, or revoked GitHub personal access token.", 401);
+  if (res.status === 429 || (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0")) {
+    throw new GitHubScanError("GitHub API rate limit reached while verifying token.", 429);
   }
-  return { login: res.login };
+  if (!res.ok) throw new GitHubScanError(`GitHub returned HTTP ${res.status} while verifying token.`, 502);
+  const data = (await res.json()) as { login?: unknown };
+  if (typeof data.login !== "string" || !data.login.trim()) {
+    throw new GitHubScanError("GitHub did not return a valid account login.", 502);
+  }
+  if (expectedUsername && data.login.toLowerCase() !== expectedUsername.toLowerCase()) {
+    throw new GitHubScanError(`Token belongs to @${data.login}, which does not match @${expectedUsername}.`, 401);
+  }
+  return { login: data.login };
 }
 
 export async function verifyPrivateRepo(repo: Repository, token: string): Promise<boolean> {
