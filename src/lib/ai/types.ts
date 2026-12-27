@@ -1,5 +1,6 @@
 import type { ProjectEvidenceRecord } from "../store";
 
+/** Supported external AI provider identifiers. */
 export type AIProviderName = "groq" | "gemini";
 
 export type GenerationStage =
