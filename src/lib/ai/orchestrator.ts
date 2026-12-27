@@ -20,6 +20,10 @@ import type {
 
 const generationCache = new Map<string, DualGenerationResult>();
 
+export function clearGenerationCache(): void {
+  generationCache.clear();
+}
+
 function computeInputHash(jobId: string, profile: CareerProfile, repos: Repository[]): string {
   const payload = JSON.stringify({
     jobId,
